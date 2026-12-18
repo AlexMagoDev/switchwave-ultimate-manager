@@ -1,5 +1,17 @@
 # O que é o SwitchWave e tutorial de instalação
 
+> 🌎 **English:** SwitchWave is a free Windows program that finds, organizes and prepares charts for rhythm games,
+> with synced lyrics and AI-made charts. The program is available in **English**, **Portuguese (Brazil)** and
+> **Spanish**. To download it, open **Releases** (right side of this page) and get the `.zip` file; the step-by-step
+> guide below has pictures.
+>
+> **Español:** SwitchWave es un programa gratuito para Windows que busca, organiza y prepara charts para juegos de
+> ritmo, con letras sincronizadas y charts creados con IA. Está disponible en **español**, **inglés** y **portugués
+> (Brasil)**. Para descargarlo, abre **Releases** (a la derecha de esta página) y baja el archivo `.zip`; la guía de
+> abajo tiene imágenes.
+
+**Idiomas do programa:** português (Brasil), inglês e espanhol.
+
 O SwitchWave nasceu de um sonho: reunir as charts que tanto amamos em um só lugar, tornando mais fácil encontrá-las, organizá-las e tocá-las.
 
 É um projeto independente, desenvolvido por uma única pessoa, com muita dedicação e paixão por jogos de ritmo.
