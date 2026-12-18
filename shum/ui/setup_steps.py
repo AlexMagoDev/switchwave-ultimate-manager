@@ -68,7 +68,7 @@ class SetupSteps(QFrame):
         self.steps = [step_label(theme, "1", tr("Idioma do programa")),
                       step_label(theme, "2", tr("Para qual jogo são as músicas?")),
                       step_label(theme, "3", tr("Pasta onde salvaremos as músicas")),
-                      step_label(theme, "4", tr("Programas extras (instale só o que for usar)"))]
+                      step_label(theme, "4", tr("Programas extras"))]
         # 1 language: the first thing, before anything else is read
         lrow = QHBoxLayout()
         self.lang_btns: dict[str, QPushButton] = {}

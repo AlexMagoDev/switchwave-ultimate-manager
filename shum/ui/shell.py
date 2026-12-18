@@ -126,7 +126,7 @@ class NavBar(QFrame):
         return b
 
     def _style_items(self) -> None:
-        pad = (7, 4, 2)[self.compact] + getattr(self, "_roomy", 0)
+        pad = (8, 5, 3)[self.compact] + getattr(self, "_roomy", 0)
         small = " font-size: 13px;" if self.compact == 2 else ""
         for b in self.buttons.values():
             css = (f"text-align: center; padding: {pad}px 0;" if self.collapsed else
@@ -218,11 +218,11 @@ class NavBar(QFrame):
             # section titles measured as they are now; the same both ways, open or as a strip)
             from .player import COVER
 
-            pads = (7, 4, 2)
+            pads = (8, 5, 3)  # roomier rows first: the player's cover shrinks before the rows get tight
             top = min(b.geometry().top() for b in rows)
             extra = max(b.geometry().bottom() for b in rows) - top - sum(b.height() for b in rows)
             w = self.full_w or self.width()
-            player = self.player.full_height(w) - max(48, min(COVER, w - 108)) + 120
+            player = self.player.full_height(w) - max(48, min(COVER, w - 108)) + 90
             low = self.version.height() + 4 + self.layout().contentsMargins().bottom()
             level = next((lv for lv in (0, 1) if top + extra + len(rows) * (2 * pads[lv] + 22) + player + low <= h), 2)
         if level != self.compact or getattr(self, "_roomy", 0):

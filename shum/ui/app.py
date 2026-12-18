@@ -1065,15 +1065,6 @@ class MainWindow(QMainWindow):
         return out
 
     def _gen_uncharted(self, tracks: list) -> None:
-        from rapidfuzz import fuzz
-
-        from ..matching.normalize import fold
-
-        typed = self.genpage.track_query.text()
-        if tracks and typed and not self.quiet:
-            guess = f"{tracks[0]['artist']} - {tracks[0]['title']}"
-            if fuzz.token_set_ratio(fold(typed), fold(guess)) < 90:  # a typo: say what was understood
-                self.toast.show_message(tr('Você quis dizer “{0}”? Mostrando o que combina com isso.').format(guess))
         self.__gen_uncharted(tracks)
 
     def __gen_uncharted(self, tracks: list) -> None:

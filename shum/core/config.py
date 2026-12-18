@@ -64,6 +64,7 @@ class Settings:
     greeting_gender: str = "m"  # the Início jokes: "m" Bem-vindo (default) or "f" Bem-vinda
     sounds: bool = True  # the guitar note of the notices
     sound_style: str = "suave"  # the start/end sounds of tasks: "suave", "guitarra" or "sino" (off: sounds False)
+    sound_suave_v1: bool = False  # once: copies from older versions (another default then) start on "suave" too
     opened_before: bool = False  # Início says "Bem-vindo!" the first time, then a different joke each start
     last_greeting: str = ""
     wanted_difficulties: list[str] = field(default_factory=lambda: ["E", "M", "H", "X"])
@@ -100,6 +101,8 @@ class Settings:
             return cls()
         known = {f.name for f in fields(cls)}
         data.pop("use_musicbrainz", None)
+        if not data.get("sound_suave_v1"):  # once, for copies from older versions: the default "suave"
+            data["sound_style"], data["sound_suave_v1"] = "suave", True
         data.pop("simulation", None)  # the simulation mode left the program: a copy that had it on writes again
         data.pop("videos_path", None)  # one folder for every tab (the Videos tab had its own, read at each start)  # the search sources always work: no longer a choice (old "off" undone)
         return cls(**{k: v for k, v in data.items() if k in known})
