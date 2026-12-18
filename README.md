@@ -101,6 +101,10 @@ Baixe, teste e, se gostar do projeto, considere apoiar para incentivar mais melh
 
 ## Créditos
 
+O SwitchWave nasceu da paixão pelos jogos de ritmo da comunidade, em especial o **Switch Hero** (projeto de código
+aberto de R-drg) e o **Clone Hero**, que inspiraram este programa. Obrigado aos seus criadores! O SwitchWave é um
+projeto independente, sem ligação com eles.
+
 O SwitchWave é feito com projetos de código aberto, como Python, Qt (PySide6), FFmpeg, yt-dlp, Deno, 7-Zip, a
 fonte Inter, os ícones Lucide e o gerador de charts **chartgen**, de Ernest Sarna. Obrigado a quem os criou e
 mantém. A lista completa, com autores e licenças, está em [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md) (o

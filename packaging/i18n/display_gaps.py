@@ -639,3 +639,9 @@ T.update({
     "O arquivo de créditos não foi encontrado na pasta do programa.": ("The credits file was not found in the program's folder.", "No se encontró el archivo de créditos en la carpeta del programa."),
     "Abrir a pasta das licenças": ("Open the licenses folder", "Abrir la carpeta de licencias"),
 })
+
+T.update({
+    "Inspirado no Switch Hero (projeto de código aberto de R-drg) e no Clone Hero. Obrigado aos seus criadores! O SwitchWave é independente, sem ligação com eles.": (
+        "Inspired by Switch Hero (an open-source project by R-drg) and Clone Hero. Thanks to their creators! SwitchWave is independent, with no ties to them.",
+        "Inspirado en Switch Hero (proyecto de código abierto de R-drg) y en Clone Hero. ¡Gracias a sus creadores! SwitchWave es independiente, sin vínculo con ellos."),
+})
