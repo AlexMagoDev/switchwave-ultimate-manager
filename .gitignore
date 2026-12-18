@@ -1,0 +1,27 @@
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+build/
+dist/
+*.spec
+*.log
+.env
+packaging/export_dir.txt
+
+# working notes: kept on the developer's PC only (not published)
+AGENTS.md
+ARCHITECTURE.md
+CHANGELOG.md
+COMPATIBILITY.md
+MANUAL.md
+PROGRESS.md
+PROJECT_SPEC.md
+ROADMAP.md
+SOURCES.md
+docs/DESENVOLVIMENTO.md
+docs/previa-readme.html
+comparacao-vp8.png
+docs/referencia/
+tests/
+pytest.ini

@@ -1,0 +1,12 @@
+PySide6>=6.8
+rapidfuzz>=3.0
+pykakasi>=2.3
+pypinyin>=0.50
+numpy>=2.0
+# vídeos do YouTube; [default] traz o resolvedor de JavaScript (precisa de Deno ou Node.js instalado)
+yt-dlp[default]>=2026.11.23
+# testes
+pytest>=8
+mido>=1.3
+# executável (Gerar-executavel.bat)
+# pyinstaller>=6.16
