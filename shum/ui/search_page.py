@@ -20,7 +20,7 @@ from PySide6.QtWidgets import (
 )
 
 from .design import icon
-from .widgets import FlowLayout, over_text, video_button, sortable
+from .widgets import FlowLayout, over_text, sortable, tick_item, video_button
 from ..core.paths import format_size
 from ..explore import DIFFICULTIES, GENRES, INSTRUMENTS
 from ..install.installer import install_sng
@@ -34,7 +34,8 @@ from .song_cell import CELL_W, SongCell, UnchartedTable, UrlImages, mark_row, pl
 from .theme import color
 
 # Few columns (the rest is in the details panel): cover + play, then what decides a download.
-COLUMNS = ("", "Título", "Artista", "Guitarra", "Duração", "Confiança", "Situação")
+COLUMNS = ("", "Título", "Artista", "Guitarra", "Duração", "Confiança", "Situação", "")
+CHECK = 7  # the ticks: last in the data, shown first
 
 
 def song_keys(songs: list[dict]) -> dict[str, str]:
@@ -81,6 +82,7 @@ class SearchWorker(QObject):
     def __init__(self, providers: list[Provider], text: str, mb=None, page: int = 1):
         super().__init__()
         self.providers, self.text, self.mb, self.page = providers, text, mb, page
+        self.tracks = None  # a Future with the songs a store has for the same text (it forgives accents and typos)
         self.alt: list[str] = []  # other names searched (official first, then automatic romaji)
 
     def run(self) -> None:
@@ -108,7 +110,43 @@ class SearchWorker(QObject):
                         r.status, r.message, r.seconds = OK, "", r.seconds + e.seconds
                     elif e and r.status != OK:
                         r.status, r.message = e.status, e.message
+        elif self.page == 1:
+            self._as_written(out)
         self.done.emit(out)
+
+    def _as_written(self, out: list) -> None:
+        """The charts' site wants the exact accents and apostrophes ("dont stop" for "Don't Stop" finds nothing
+        there): when nothing it answered has the typed words, the search is made again with the song's real name."""
+        import re
+
+        from ..matching.normalize import found_in, plain
+
+        online = [p for p in self.providers if p.id != "local"]
+        if self.tracks is None or not online or any(
+                found_in(self.text, f"{x.name} {x.artist} {x.album}") for r in out for x in r.results):
+            return
+        try:
+            tracks = self.tracks.result(timeout=6)
+        except Exception:  # noqa: BLE001 - only a help
+            return
+        t = next((t for t in tracks or [] if found_in(self.text, f"{t['title']} {t['artist']}")), None)
+        if t is None:
+            return
+        title = re.sub(r"\s*[(\[].*$", "", t["title"]).strip() or t["title"]
+        title = re.sub(r"^(the|a|an)\s+(?=\S+\s)", "", title, flags=re.I)  # charts often go without it
+        for name in dict.fromkeys((f"{title} {t['artist']}", title)):
+            extra = {r.provider: r for r in search_all(online, name, timeout=20)}
+            hit = False
+            for r in out:
+                e = extra.get(r.provider)
+                good = [x for x in e.results if plain(title) in plain(x.name)] if e and e.status == OK else []
+                if good:
+                    hit, seen = True, {x.id for x in good}
+                    r.results = good + [x for x in r.results if x.id not in seen]
+                    r.total, r.status, r.message = max(r.total, len(r.results)), OK, ""
+            if hit:
+                self.alt.append(name)
+                return
 
 
 class InstallWorker(QObject):
@@ -365,7 +403,9 @@ class SearchPage(QWidget):
         from .widgets import fixed_lead
 
         fixed_lead(self.table, (0,))  # cover and ▶: one block, never resized
-        from .widgets import FitColumns
+        from .widgets import FitColumns, check_column
+
+        check_column(self.table, CHECK, lambda: self.mark_all_btn.click())
 
         # Título, Artista and Situação share the width; narrow: Confiança, Duração, Guitarra hide (they are in the card)
         self._fit = FitColumns(self.table, {1: 3, 2: 2, 6: 2}, minimum=80, drop=(5, 4, 3))
@@ -734,8 +774,8 @@ class SearchPage(QWidget):
         self.status.setText(" &nbsp;·&nbsp; ".join(parts))
 
     def _cell_clicked(self, row: int, col: int) -> None:
-        if col == 1 and row < len(self.results) and self.in_library(self.results[row]) \
-                and say_box_locked(self.table, row, 1):
+        if col == CHECK and row < len(self.results) and self.in_library(self.results[row]) \
+                and say_box_locked(self.table, row, CHECK):
             return
         if col == 2 and row < len(self.results) and self.results[row].artist                 and over_text(self.table, self.table.model().index(row, col)):  # only on the name itself
             self.artist_requested.emit(self.results[row].artist)
@@ -852,7 +892,7 @@ class SearchPage(QWidget):
 
     def checked_nochart(self) -> list[ChartResult]:
         return [r for row, r in enumerate(self.results) if self.nochart.get(id(r)) == "Sem chart"
-                and self.table.item(row, 1) and self.table.item(row, 1).checkState() == Qt.Checked]
+                and self.table.item(row, CHECK) and self.table.item(row, CHECK).checkState() == Qt.Checked]
 
     def _fill(self) -> None:
         from ..generate.chartgen import is_ai_folder
@@ -883,6 +923,9 @@ class SearchPage(QWidget):
             state = self.nochart.get(id(r))
             if state:  # a song with no chart in this search: being looked up everywhere, or none anywhere
                 vals[3], vals[5], vals[6] = "", tr_live(state), ""
+            # download several, or the AI; in the library: an empty box that says why on click
+            can = bool((self.can_install(r) and not have) or state == "Sem chart")
+            self.table.setItem(row, CHECK, tick_item(id(r) in marks, can) if can or have else QTableWidgetItem(""))
             for col, v in enumerate(vals):
                 it = QTableWidgetItem(v)
                 if col in (3, 4, 5):
@@ -896,11 +939,6 @@ class SearchPage(QWidget):
                     it.setFont(f)
                     it.setToolTip(tr('Ver todas as músicas de {0} que têm chart').format(r.artist))
                 if col == 1:
-                    if (self.can_install(r) and not have) or state == "Sem chart":  # download several, or the AI
-                        it.setFlags(it.flags() | Qt.ItemIsUserCheckable)
-                        it.setCheckState(Qt.Checked if id(r) in marks else Qt.Unchecked)
-                    elif have:  # in the library: an empty box that says why on click
-                        it.setData(Qt.CheckStateRole, Qt.Unchecked)
                     if have:  # already in the library: "Situação" says it (no second check beside the box)
                         it.setToolTip(tr('Já está na biblioteca: {0}').format(have))
                 if col == 6 and have:
@@ -924,18 +962,18 @@ class SearchPage(QWidget):
 
     def checked(self) -> list[ChartResult]:
         return [r for row, r in enumerate(self.results) if id(r) not in self.nochart
-                and self.table.item(row, 1) and self.table.item(row, 1).checkState() == Qt.Checked]
+                and self.table.item(row, CHECK) and self.table.item(row, CHECK).checkState() == Qt.Checked]
 
     def _all_marked(self) -> bool:
         """Every song that can be ticked (not in the library yet) is ticked."""
-        cells = [(self.table.item(row, 1), r) for row, r in enumerate(self.results)]
+        cells = [(self.table.item(row, CHECK), r) for row, r in enumerate(self.results)]
         cells = [c for c, r in cells if c and c.flags() & Qt.ItemIsUserCheckable and not self.in_library(r)]
         return bool(cells) and all(c.checkState() == Qt.Checked for c in cells)
 
     def _mark_all(self, on: bool) -> None:
         self.table.blockSignals(True)
         for row, r in enumerate(self.results):
-            it = self.table.item(row, 1)
+            it = self.table.item(row, CHECK)
             if it and it.flags() & Qt.ItemIsUserCheckable:
                 it.setCheckState(Qt.Checked if on and not self.in_library(r) else Qt.Unchecked)
         self.table.blockSignals(False)

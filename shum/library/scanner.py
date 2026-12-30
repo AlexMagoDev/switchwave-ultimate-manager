@@ -17,7 +17,7 @@ from typing import Callable, Iterable, Iterator
 from ..formats import MAX_FILE_BYTES, FormatError, decode_text
 from ..formats.chart import parse_chart_text
 from ..formats.midi import parse_midi_bytes
-from ..formats.songini import SongIni
+from ..formats.songini import SongIni, without_anime, without_mark
 from ..formats.summary import INSTRUMENTS
 from ..matching.japanese import ORIGINAL_ARTIST_KEY, ORIGINAL_NAME_KEY, needs_fix
 from ..matching.normalize import match_key, strip_tags
@@ -221,8 +221,8 @@ def scan_folder(root: Path, listing: FolderListing, large_video_bytes: int, sign
 
     # Same precedence as the game: .chart [Song] first, song.ini overrides.
     meta = {**chart_meta, **ini}
-    rec.name = strip_tags(meta.get("name", "")).strip()
-    rec.artist = strip_tags(meta.get("artist", "")).strip()
+    rec.name = without_anime(strip_tags(meta.get("name", "")).strip(), ini)  # nor the anime written after the title
+    rec.artist = without_mark(strip_tags(meta.get("artist", "")).strip())  # searches never see the mark
     rec.original_name = meta.get(ORIGINAL_NAME_KEY, "").strip()
     rec.original_artist = meta.get(ORIGINAL_ARTIST_KEY, "").strip()
     rec.album = strip_tags(meta.get("album", "")).strip()

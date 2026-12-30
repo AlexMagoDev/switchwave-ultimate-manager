@@ -91,22 +91,44 @@ def sound_key(text: str) -> str:
 
 
 
+@lru_cache(maxsize=20000)
+def plain(text: str) -> str:
+    """As people type it: no accents, no punctuation ("Don't": "dont", "A/B": "a b", "No. 8": "no 8", "×": "x")."""
+    import re
+
+    t = fold(text or "").replace("×", "x").replace("μ", "mu").replace("ø", "o").replace("æ", "ae").replace("ß", "ss")
+    t = re.sub(r"['\u2018\u2019`\u00b4.]", "", t)
+    return " ".join(re.sub(r"[^\w\s]|_", " ", t).split())
+
+
+def found_in(typed: str, hay: str) -> bool:
+    """A search in a list, never asking for accents, punctuation or the right spaces: every typed word is there, or all
+    of it from the start of a word ("restart": "Re:START", "abcd": "AB/CD", "show no8": "Show No. 8")."""
+    t, h = plain(typed), plain(hay)
+    if not t:  # only signs typed ("!!!" is a band): as written
+        return fold(typed).strip() in fold(hay)
+    if all(w in h for w in t.split()):
+        return True
+    joined, words = t.replace(" ", ""), h.split()
+    if len(joined) < 3 or joined not in "".join(words):
+        return False
+    return any("".join(words[i:]).startswith(joined) for i in range(len(words)))
+
+
 def closeness(typed: str, values) -> int:
     """How close a song is to a search (lower first): 0 the title or artist exactly as typed, 1 the typed words as
     whole words ("I" in "I Love You"), 2 starting with it, 3 only containing it somewhere."""
-    import re
-
-    t = fold(typed).strip()
+    t = plain(typed)
     best = 3
     for v in values:
-        f = fold(v or "").strip()
+        f = plain(v or "")
         if not t or not f:
             continue
-        if f == t:
+        if f == t or f.replace(" ", "") == t.replace(" ", ""):
             return 0
-        words = re.findall(r"\w+", f)
-        if all(w in words for w in re.findall(r"\w+", t)):
+        words = f.split()
+        if all(w in words for w in t.split()):
             best = min(best, 1)
-        elif f.startswith(t):
+        elif f.replace(" ", "").startswith(t.replace(" ", "")):
             best = min(best, 2)
     return best

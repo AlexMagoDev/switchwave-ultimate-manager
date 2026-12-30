@@ -17,6 +17,7 @@ import hashlib
 import os
 import shutil
 import sqlite3
+import stat
 import threading
 import time
 import uuid
@@ -24,6 +25,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
+from .card import clear_archive_bit
 from .paths import UnsafePathError, ensure_inside
 
 SPACE_MARGIN = 50 * 1024 * 1024
@@ -65,6 +67,20 @@ class Batch:
     restores: str | None
     count: int
     failed: int
+
+
+def _why(e: OSError) -> str:
+    """The usual reasons in plain words."""
+    code, win = e.errno, getattr(e, "winerror", None)
+    if win == 19 or code == 30:
+        return "o cartão ou a pasta está protegido contra gravação (veja a trava na lateral do cartão SD)"
+    if code == 13 or win == 5:
+        return "o Windows não deixou gravar (o cartão SD pode estar com a trava ligada, ou o arquivo aberto em outro programa)"
+    if code == 28 or win == 112:
+        return "falta espaço no cartão ou no disco"
+    if win in (21, 55, 433, 1006, 1117, 1167):
+        return "o cartão ou o disco foi desconectado, ou está com defeito"
+    return str(e)
 
 
 class Journal:
@@ -177,9 +193,15 @@ class Journal:
                 os.fsync(f.fileno())
             if file_sha1(tmp) != sha1(data):
                 raise SafeWriteError("Falha ao verificar o arquivo novo; nada foi alterado")
+            if target.exists() and not os.access(target, os.W_OK):  # marked "read only" (charts copied from a disc)
+                os.chmod(target, stat.S_IREAD | stat.S_IWRITE)
             os.replace(tmp, target)
+            folder = root
+            for part in Path(os.path.relpath(target.parent, root)).parts:  # a new folder on the card is seen as one
+                folder = folder / part
+                clear_archive_bit(folder)
         except OSError as e:
-            raise SafeWriteError(f"Erro ao gravar {target.name}: {e}; o arquivo original continua intacto") from None
+            raise SafeWriteError(f"Erro ao gravar {target.name}: {_why(e)}; o arquivo original continua intacto") from None
         finally:
             if tmp.exists():
                 tmp.unlink(missing_ok=True)

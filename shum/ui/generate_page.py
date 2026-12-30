@@ -23,7 +23,7 @@ from .song_cell import UnchartedTable, play_column
 from .widgets import FlowLayout, sortable
 from ..formats.summary import DIFF_NAMES_PT
 from ..generate.fill import GEN_KEY
-from ..matching.normalize import fold
+from ..matching.normalize import fold, found_in
 from .design import icon, tc
 from .theme import color
 
@@ -138,7 +138,7 @@ class GeneratePage(QWidget):
         self.filter = QComboBox()
         for label, code in FILTERS:
             self.filter.addItem(tr(label), code)
-        self.search = QLineEdit(placeholderText=tr("Filtrar por título ou artista…"))
+        self.search = QLineEdit(placeholderText=tr("Filtrar por título, artista ou anime…"))
         self.search.setClearButtonEnabled(True)
         self.search.setMinimumWidth(170)  # room to type even with the song card open beside
         self.filter.currentIndexChanged.connect(self.fill)
@@ -192,7 +192,10 @@ class GeneratePage(QWidget):
         h.setSectionsMovable(True)  # drag a column title to change its place
         h.moveSection(PLAY, 0)
         self.table.setColumnWidth(PLAY, 96)
-        from .widgets import FitColumns
+        from .widgets import FitColumns, check_column, fixed_lead
+
+        check_column(self.table, 0, lambda: self.mark_all_btn.click())
+        fixed_lead(self.table, (0, PLAY))
 
         # Título, Artista and Situação share what is left: no sideways bar in a full-screen window
         self._fit = FitColumns(self.table, {1: 3, 2: 2, 6: 2}, minimum=70, drop=(5, 4, 3, 2, 6))  # narrow: IA, Guitarra, Chart, Artista, Situação hide (in the card)
@@ -690,14 +693,15 @@ class GeneratePage(QWidget):
             gen = (s.get("ini_values") or {}).get(GEN_KEY, "")
             if (code == "missing" and not incomplete) or (code == "gen" and not gen):
                 continue
-            hay = fold(" ".join((s["name"], s["artist"], s.get("original_name", ""))))
-            if all(w in hay for w in words):
+            hay = fold(" ".join((s["name"], s["artist"], s.get("original_name", ""), s.get("_anime_search", ""))))
+            if not words or found_in(self.search.text(), hay):
                 keep.append(s)
         selected = {r["folder"] for r in self.selected()}
         if words:  # the closest first: exactly as typed, then as a whole word, then starting with it
             from ..matching.normalize import closeness
 
-            keep.sort(key=lambda s: closeness(self.search.text(), (s["name"] or s["folder_name"], s["artist"])))
+            keep.sort(key=lambda s: closeness(self.search.text(), (s["name"] or s["folder_name"], s["artist"],
+                                                                     s.get("_anime_search", ""))))
         self.rows = keep
         self.table.blockSignals(True)
         self.table.setRowCount(0)  # no old ▶ stays on another song

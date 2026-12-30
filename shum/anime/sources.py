@@ -160,7 +160,7 @@ class AniList:
 
 
 def _closeness(typed: str, name: str) -> float:
-    """0-100. The start of a long name counts too: "bocu no hero" is close to "Boku no Hero Academia"."""
+    """0-100. The start of a long name counts too: "kase no uta" is close to "Kaze no Utagoe Monogatari"."""
     from rapidfuzz import fuzz
 
     return max(fuzz.ratio(typed, name), 0.97 * fuzz.ratio(typed, name[:len(typed) + 1]))
@@ -586,6 +586,8 @@ def theme_query(t: Theme, anime: Anime, tv_size: bool = False, any_version: bool
     if tv_size and "TV Size" not in q.versions:
         q.versions.append("TV Size")
     q.any_version = any_version and not tv_size
+    q.only = "tv" if tv_size else "" if any_version else "full"
     q.official["anime"] = f"{anime.title} {t.label}".strip()
+    q.official["anime_name"] = anime.english or anime.title  # as the other charts get it (naming.py)
     q.notes.append(f"{anime.title} — {KINDS.get(t.kind, t.kind)}{' ' + str(t.sequence) if t.sequence else ''}")
     return q

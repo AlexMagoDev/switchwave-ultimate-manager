@@ -645,3 +645,193 @@ T.update({
         "Inspired by Switch Hero (an open-source project by R-drg) and Clone Hero. Thanks to their creators! SwitchWave is independent, with no ties to them.",
         "Inspirado en Switch Hero (proyecto de código abierto de R-drg) y en Clone Hero. ¡Gracias a sus creadores! SwitchWave es independiente, sin vínculo con ellos."),
 })
+
+T.update({
+    "Juntar animes no fim da lista do jogo": ("Group anime at the end of the game's list", "Juntar el anime al final de la lista del juego"),
+    "Juntar animes no fim da lista do jogo…": ("Group anime at the end of the game's list…", "Juntar el anime al final de la lista del juego…"),
+    "Juntar no fim da lista do jogo…": ("Group at the end of the game's list…", "Juntar al final de la lista del juego…"),
+    "Os animes saem do meio das outras e ficam todos juntos no fim da lista do jogo.": ("Anime leaves the middle of the others and stays all together at the end of the game's list.", "El anime sale de en medio de los demás y queda todo junto al final de la lista del juego."),
+    "Como é hoje": ("How it is today", "Cómo es hoy"),
+    "Como vai ficar": ("How it will be", "Cómo quedará"),
+    "Anime": ("Anime", "Anime"),
+    "Rock": ("Rock", "Rock"),
+    "Pop": ("Pop", "Pop"),
+    "Faltou algum? Na Biblioteca, clique nele com o botão direito e escolha “Juntar no fim da lista do jogo…”.": ("Is one missing? In the Library, right-click it and choose “Group at the end of the game's list…”.", "¿Falta alguno? En la Biblioteca, haz clic derecho sobre él y elige “Juntar al final de la lista del juego…”."),
+    "Nada é apagado e suas pontuações continuam. No jogo, o artista aparece com um “~” na frente. Para desfazer, desmarque aqui e copie de novo.": ("Nothing is deleted and your scores stay. In the game, the artist appears with a “~” in front. To undo, untick here and copy again.", "No se borra nada y tus puntuaciones se mantienen. En el juego, el artista aparece con un “~” delante. Para deshacer, desmarca aquí y copia de nuevo."),
+    "<b>1. Escolha os animes</b> e clique no botão roxo.": ("<b>1. Choose the anime</b> and click the purple button.", "<b>1. Elige los animes</b> y haz clic en el botón morado."),
+    "<b>2. Copie de novo para o Switch</b> as pastas dos animes escolhidos.": ("<b>2. Copy to the Switch again</b> the folders of the anime you chose.", "<b>2. Copia de nuevo al Switch</b> las carpetas de los animes elegidos."),
+    "<b>3. No jogo, aperte ZR</b> até aparecer “por ARTISTA”. Pronto!": ("<b>3. In the game, press ZR</b> until “by ARTIST” appears. Done!", "<b>3. En el juego, pulsa ZR</b> hasta que aparezca “por ARTISTA”. ¡Listo!"),
+    "Hoje no jogo": ("In the game today", "Hoy en el juego"),
+    "No fim da lista": ("At the end of the list", "Al final de la lista"),
+    "No meio das outras": ("Among the others", "Entre los demás"),
+    "Marcar todas": ("Check all", "Marcar todas"),
+    "{0} de {1} escolhidos": ("{0} of {1} chosen", "{0} de {1} elegidos"),
+    "Nenhum anime encontrado na biblioteca.": ("No anime found in the library.", "No se encontró ningún anime en la biblioteca."),
+    "Aplicar mudanças ({0})": ("Apply changes ({0})", "Aplicar cambios ({0})"),
+    "Devolver ao meio da lista ({0})": ("Return to the middle of the list ({0})", "Devolver al medio de la lista ({0})"),
+    "Juntar no fim da lista ({0})": ("Group at the end of the list ({0})", "Juntar al final de la lista ({0})"),
+    "Nada a mudar": ("Nothing to change", "Nada que cambiar"),
+    "Agora copie de novo para o Switch as pastas dos animes escolhidos. Depois, no jogo, aperte ZR até aparecer “por ARTISTA”.": ("Now copy the folders of the anime you chose to the Switch again. Then, in the game, press ZR until “by ARTIST” appears.", "Ahora copia de nuevo al Switch las carpetas de los animes elegidos. Después, en el juego, pulsa ZR hasta que aparezca “por ARTISTA”."),
+})
+
+T.update({
+    "O jogo mostra “?” no lugar de letras japonesas. Por isso, esses títulos passam para letras comuns; o original aparece entre parênteses e fica guardado. Achou um nome errado? Depois, corrija em “Editar metadados…”, com o botão direito.": ("The game shows “?” instead of Japanese letters. So these titles change to ordinary letters; the original is shown in brackets and is kept. Found a wrong name? Fix it later in “Edit metadata…”, with the right button.", "El juego muestra “?” en lugar de letras japonesas. Por eso, estos títulos pasan a letras comunes; el original aparece entre paréntesis y queda guardado. ¿Algún nombre está mal? Corrígelo después en “Editar metadatos…”, con el botón derecho."),
+})
+
+T.update({
+    "Juntar animes no fim da lista": ("Group anime at the end of the list", "Juntar animes al final de la lista"),
+    "No jogo, os animes saem do meio das outras e ficam todos juntos no fim da lista.": ("In the game, anime leave the middle of the others and stay together at the end of the list.", "En el juego, los animes salen de en medio de las otras y quedan todos juntos al final de la lista."),
+})
+
+T.update({"Voltar à biblioteca": ("Back to the library", "Volver a la biblioteca")})
+
+T.update({
+    'Na lista do jogo, os animes aparecem misturados com as outras músicas e podem ser difíceis de achar. Esta aba coloca um símbolo (~) na frente do nome do artista de cada anime. Assim, todos ficam juntos no fim da lista, mais fáceis de encontrar.': ("In the game's list, anime are mixed with the other charts and can be hard to find. This tab puts a symbol (~) before the artist's name of each anime. That way they all stay together at the end of the list, easier to find.", 'En la lista del juego, los animes aparecen mezclados con las otras charts y pueden ser difíciles de encontrar. Esta pestaña pone un símbolo (~) delante del nombre del artista de cada anime. Así, todos quedan juntos al final de la lista, más fáciles de encontrar.'),
+    '<b>1. Escolha os animes</b> e clique no botão roxo: a mudança é feita direto no cartão SD, sem copiar nada.': ('<b>1. Choose the anime</b> and click the purple button: the change is made straight on the SD card, nothing to copy.', '<b>1. Elige los animes</b> y haz clic en el botón morado: el cambio se hace directamente en la tarjeta SD, sin copiar nada.'),
+    '<b>2. Devolva o cartão ao Switch</b> (antes de tirar, use “Ejetar” no Windows).': ('<b>2. Put the card back in the Switch</b> (before removing it, use “Eject” in Windows).', '<b>2. Devuelve la tarjeta al Switch</b> (antes de sacarla, usa “Expulsar” en Windows).'),
+    '<b>1. Coloque o cartão SD do Switch no PC:</b> o programa acha as músicas e muda direto nele, sem copiar nada.': ('<b>1. Put the Switch SD card in the PC:</b> the program finds the charts and changes them right there, nothing to copy.', '<b>1. Pon la tarjeta SD del Switch en el PC:</b> el programa encuentra las charts y las cambia directamente en ella, sin copiar nada.'),
+    '<b>2. Escolha os animes</b> e clique no botão roxo.': ('<b>2. Choose the anime</b> and click the purple button.', '<b>2. Elige los animes</b> y haz clic en el botón morado.'),
+    'Nada é apagado e suas pontuações continuam. Para desfazer, desmarque aqui e clique no botão roxo.': ('Nothing is deleted and your scores stay. To undo, untick here and click the purple button.', 'No se borra nada y tus puntuaciones se mantienen. Para deshacer, desmarca aquí y haz clic en el botón morado.'),
+    'Pronto: o cartão SD já está atualizado, não precisa copiar nada. No Windows, use “Ejetar” antes de tirar o cartão. No jogo, aperte ZR até aparecer “por ARTISTA”.': ('Done: the SD card is already up to date, nothing to copy. In Windows, use “Eject” before removing the card. In the game, press ZR until “by ARTIST” appears.', 'Listo: la tarjeta SD ya está actualizada, no hay que copiar nada. En Windows, usa “Expulsar” antes de sacar la tarjeta. En el juego, pulsa ZR hasta que aparezca “por ARTISTA”.'),
+    'Falta levar para o Switch: copie as pastas dos animes escolhidos para o cartão SD, no mesmo lugar, e aceite substituir (nada fica duplicado). No jogo, aperte ZR até aparecer “por ARTISTA”.': ('One thing left for the Switch: copy the folders of the chosen anime to the SD card, to the same place, and accept replacing (nothing is duplicated). In the game, press ZR until “by ARTIST” appears.', 'Falta llevarlo al Switch: copia las carpetas de los animes elegidos a la tarjeta SD, en el mismo lugar, y acepta reemplazar (nada queda duplicado). En el juego, pulsa ZR hasta que aparezca “por ARTISTA”.'),
+    '<b>Cartão SD conectado</b><br>O programa achou as músicas do Switch em {0} e já está usando essa pasta.': ('<b>SD card connected</b><br>The program found the Switch charts in {0} and is already using that folder.', '<b>Tarjeta SD conectada</b><br>El programa encontró las charts del Switch en {0} y ya está usando esa carpeta.'),
+    'O programa voltou a usar a pasta do PC: {0}': ('The program is using the PC folder again: {0}', 'El programa volvió a usar la carpeta del PC: {0}'),
+    'Onde ficam as músicas': ('Where the charts are', 'Dónde están las charts'),
+    '<b>Recomendado: coloque o cartão SD do Switch no PC.</b>': ('<b>Recommended: put the Switch SD card in the PC.</b>', '<b>Recomendado: pon la tarjeta SD del Switch en el PC.</b>'),
+    'O programa acha as músicas sozinho e salva direto no cartão: você não precisa copiar nada depois.<br><br>Se preferir, escolha uma pasta do PC. Aí, no fim, copie as pastas para <b>switch › switch-hero › songs</b> no cartão (Ctrl+C e Ctrl+V).': ('The program finds the charts by itself and saves straight to the card: nothing to copy afterwards.<br><br>If you prefer, choose a folder on the PC. Then, at the end, copy the folders to <b>switch › switch-hero › songs</b> on the card (Ctrl+C and Ctrl+V).', 'El programa encuentra las charts por sí solo y guarda directamente en la tarjeta: no hay que copiar nada después.<br><br>Si lo prefieres, elige una carpeta del PC. Entonces, al final, copia las carpetas a <b>switch › switch-hero › songs</b> en la tarjeta (Ctrl+C y Ctrl+V).'),
+    'Usar o cartão SD': ('Use the SD card', 'Usar la tarjeta SD'),
+    'Escolher pasta do PC': ('Choose a PC folder', 'Elegir carpeta del PC'),
+    'Usar pasta do PC': ('Use the PC folder', 'Usar la carpeta del PC'),
+    'Gravando…': ('Saving…', 'Guardando…'),
+    '<b>✓ Cartão SD do Switch conectado ({0})</b><br>Tudo já fica salvo nele. Para tirar, use “Ejetar” no Windows.': ('<b>✓ Switch SD card connected ({0})</b><br>Everything is saved on it right away. To remove it, use “Eject” in Windows.', '<b>✓ Tarjeta SD del Switch conectada ({0})</b><br>Todo queda guardado en ella. Para sacarla, usa “Expulsar” en Windows.'),
+    '<b>Cartão SD do Switch encontrado ({0})</b><br>Você está usando a pasta do PC.': ('<b>Switch SD card found ({0})</b><br>You are using the PC folder.', '<b>Tarjeta SD del Switch encontrada ({0})</b><br>Estás usando la carpeta del PC.'),
+    '<b>Recomendado: coloque o cartão SD do Switch no PC</b><br>O programa acha as músicas e salva direto nele.': ('<b>Recommended: put the Switch SD card in the PC</b><br>The program finds the charts and saves straight to it.', '<b>Recomendado: pon la tarjeta SD del Switch en el PC</b><br>El programa encuentra las charts y guarda directamente en ella.'),
+    '<b>Recomendado:</b> coloque o cartão SD do Switch no PC. O programa acha as músicas sozinho e salva direto nele, sem copiar nada depois.': ('<b>Recommended:</b> put the Switch SD card in the PC. The program finds the charts by itself and saves straight to it, nothing to copy afterwards.', '<b>Recomendado:</b> pon la tarjeta SD del Switch en el PC. El programa encuentra las charts por sí solo y guarda directamente en ella, sin copiar nada después.'),
+    'Recomendado: coloque o cartão SD do Switch no PC. O programa acha as músicas sozinho e salva direto nele, sem copiar nada depois.': ('Recommended: put the Switch SD card in the PC. The program finds the charts by itself and saves straight to it, nothing to copy afterwards.', 'Recomendado: pon la tarjeta SD del Switch en el PC. El programa encuentra las charts por sí solo y guarda directamente en ella, sin copiar nada después.'),
+    'Cartão SD do Switch conectado ({0})': ('Switch SD card connected ({0})', 'Tarjeta SD del Switch conectada ({0})'),
+    '✓ Cartão SD do Switch conectado: o programa está usando {0}. A pasta acima volta a valer quando ele for retirado.': ('✓ Switch SD card connected: the program is using {0}. The folder above is used again when it is removed.', '✓ Tarjeta SD del Switch conectada: el programa está usando {0}. La carpeta de arriba vuelve a usarse cuando se retire.'),
+    'Cartão SD do Switch': ('Switch SD card', 'Tarjeta SD del Switch'),
+    'O jeito mais fácil: coloque o cartão SD do Switch no PC. O programa acha as músicas sozinho e tudo o que você baixar ou mudar já fica salvo nele, sem copiar nada depois. Se preferir, dá para usar uma pasta do PC e copiar para o cartão no fim.': ('The easiest way: put the Switch SD card in the PC. The program finds the charts by itself and everything you download or change is saved on it, nothing to copy afterwards. If you prefer, you can use a folder on the PC and copy to the card at the end.', 'La forma más fácil: pon la tarjeta SD del Switch en el PC. El programa encuentra las charts por sí solo y todo lo que descargues o cambies queda guardado en ella, sin copiar nada después. Si lo prefieres, puedes usar una carpeta del PC y copiar a la tarjeta al final.'),
+    'Metal': ('Metal', 'Metal'),
+})
+
+T.update({
+    'Procurar chart na biblioteca…': ('Search the library for a chart…', 'Buscar una chart en la biblioteca…'),
+    'Faltou algum? Procure pelo nome na barra acima e marque: qualquer chart pode ir para o fim da lista.': ('Is one missing? Search for its name in the bar above and tick it: any chart can go to the end of the list.', '¿Falta alguno? Busca su nombre en la barra de arriba y márcalo: cualquier chart puede ir al final de la lista.'),
+    'Nada é apagado e suas pontuações continuam. Para desfazer, marque as que já estão no fim da lista e clique em “Deixar misturado como antes”.': ('Nothing is deleted and your scores stay. To undo, tick the ones already at the end of the list and click “Leave mixed as before”.', 'No se borra nada y tus puntuaciones se mantienen. Para deshacer, marca las que ya están al final de la lista y haz clic en “Dejar mezclado como antes”.'),
+    '{0} escolhidos': ('{0} chosen', '{0} elegidos'),
+    'Nenhuma chart encontrada.': ('No chart found.', 'No se encontró ninguna chart.'),
+    'Deixar misturado como antes ({0})': ('Leave mixed as before ({0})', 'Dejar mezclado como antes ({0})'),
+    'Juntar no fim da lista': ('Group at the end of the list', 'Juntar al final de la lista'),
+    'Você marcou só as que já estão no fim da lista.\nEste botão desfaz: elas voltam para o meio das outras.': ('You ticked only the ones already at the end of the list.\nThis button undoes it: they go back among the others.', 'Marcaste solo las que ya están al final de la lista.\nEste botón lo deshace: vuelven a estar entre las demás.'),
+    'As marcadas que já estão no fim da lista continuam lá.': ('The ticked ones already at the end of the list stay there.', 'Las marcadas que ya están al final de la lista se quedan allí.'),
+    'As marcadas vão para o fim da lista do jogo.': ("The ticked ones go to the end of the game's list.", 'Las marcadas van al final de la lista del juego.'),
+    'Marque pelo menos uma na lista.': ('Tick at least one in the list.', 'Marca al menos una en la lista.'),
+})
+
+T.update({"As escolhidas voltaram para o meio das outras.": ("The chosen ones are back among the others.", "Las elegidas volvieron a estar entre las demás.")})
+
+T.update({
+    '<b>Não achou um anime?</b> Procure pelo nome na barra acima e marque.': ("<b>Can't find an anime?</b> Search for its name in the bar above and tick it.", '<b>¿No encuentras un anime?</b> Busca su nombre en la barra de arriba y márcalo.'),
+    '<b>Título em japonês?</b> O jogo não mostra essas letras, então o programa troca por letras comuns: さくら vira Sakura.': ("<b>Japanese title?</b> The game can't show those letters, so the program changes them to ordinary ones: さくら becomes Sakura.", '<b>¿Título en japonés?</b> El juego no muestra esas letras, así que el programa las cambia por letras comunes: さくら pasa a ser Sakura.'),
+    'O título original fica guardado.\nSe o nome novo ficar errado, clique na chart com o botão direito, na Biblioteca, e escolha “Editar metadados…”.': ('The original title is kept.\nIf the new name is wrong, right-click the chart in the Library and choose “Edit metadata…”.', 'El título original queda guardado.\nSi el nombre nuevo está mal, haz clic derecho en la chart, en la Biblioteca, y elige “Editar metadatos…”.'),
+})
+
+T.update({
+    'Esta já está no fim da lista. Para marcar, desmarque antes as que estão no meio das outras.': ('This one is already at the end of the list. To tick it, first untick the ones among the others.', 'Esta ya está al final de la lista. Para marcarla, desmarca antes las que están entre las demás.'),
+    'Esta ainda está no meio das outras. Para marcar, desmarque antes as que já estão no fim da lista.': ('This one is still among the others. To tick it, first untick the ones already at the end of the list.', 'Esta todavía está entre las demás. Para marcarla, desmarca antes las que ya están al final de la lista.'),
+})
+
+T.update({
+    'Marcadas primeiro': ('Ticked ones first', 'Marcadas primero'),
+    'Adicionar nome do anime no título': ("Add the anime's name to the title", 'Añadir el nombre del anime al título'),
+    'Quando a música é de anime, no jogo do Switch aparece de qual anime ela é ao lado do título: Título (Nome do Anime).': ('When the song is from an anime, the game on the Switch shows which one next to the title: Title (Anime Name).', 'Cuando la canción es de un anime, en el juego del Switch aparece de cuál es al lado del título: Título (Nombre del Anime).'),
+    'Escreve o nome do anime ao lado do título, sem mudar a ordem da lista do jogo.': ("Writes the anime's name next to the title, without changing the order of the game's list.", 'Escribe el nombre del anime al lado del título, sin cambiar el orden de la lista del juego.'),
+    '<b>3. No jogo do Switch, aperte ZR</b> até aparecer “por ARTISTA”. Pronto!': ('<b>3. In the game on the Switch, press ZR</b> until “by ARTIST” appears. Done!', '<b>3. En el juego del Switch, pulsa ZR</b> hasta que aparezca “por ARTISTA”. ¡Listo!'),
+    '<b>Adicionar nome do anime no título:</b> no jogo do Switch, ao lado do título você vê de qual anime é a música, assim: Título (Nome do Anime).': ("<b>Add the anime's name to the title:</b> in the game on the Switch, next to the title you see which anime the song is from, like this: Title (Anime Name).", '<b>Añadir el nombre del anime al título:</b> en el juego del Switch, al lado del título ves de qué anime es la canción, así: Título (Nombre del Anime).'),
+    'As que estão no meio das outras ficaram apagadas: para marcá-las, clique em “Desmarcar todas”.': ('The ones among the others are dimmed: to tick them, click “Uncheck all”.', 'Las que están entre las demás quedaron atenuadas: para marcarlas, haz clic en “Desmarcar todas”.'),
+    'As que já estão no fim ficaram apagadas: para marcá-las, clique em “Desmarcar todas”.': ('The ones already at the end are dimmed: to tick them, click “Uncheck all”.', 'Las que ya están al final quedaron atenuadas: para marcarlas, haz clic en “Desmarcar todas”.'),
+    'Procurando de qual anime é cada uma… {0} de {1} (só na primeira vez)': ('Finding out which anime each one is from… {0} of {1} (only the first time)', 'Buscando de qué anime es cada una… {0} de {1} (solo la primera vez)'),
+    'Pôr só o nome, sem mudar a ordem ({0})': ('Add only the name, keep the order ({0})', 'Poner solo el nombre, sin cambiar el orden ({0})'),
+    'Espere o programa achar o nome dos animes marcados, ou desmarque “Adicionar nome do anime no título”.': ("Wait for the program to find the names of the ticked anime, or untick “Add the anime's name to the title”.", 'Espera a que el programa encuentre los nombres de los animes marcados, o desmarca “Añadir el nombre del anime al título”.'),
+    'Pronto: no jogo do Switch, o nome do anime aparece ao lado do título.': ("Done: in the game on the Switch, the anime's name appears next to the title.", 'Listo: en el juego del Switch, el nombre del anime aparece al lado del título.'),
+    'Pronto: o cartão SD já está atualizado, não precisa copiar nada. No Windows, use “Ejetar” antes de tirar o cartão. No jogo do Switch, aperte ZR até aparecer “por ARTISTA”.': ('Done: the SD card is already up to date, nothing to copy. In Windows, use “Eject” before removing the card. In the game on the Switch, press ZR until “by ARTIST” appears.', 'Listo: la tarjeta SD ya está actualizada, no hay que copiar nada. En Windows, usa “Expulsar” antes de sacar la tarjeta. En el juego del Switch, pulsa ZR hasta que aparezca “por ARTISTA”.'),
+    'Falta levar para o Switch: copie as pastas dos animes escolhidos para o cartão SD, no mesmo lugar, e aceite substituir (nada fica duplicado). No jogo do Switch, aperte ZR até aparecer “por ARTISTA”.': ('One thing left for the Switch: copy the folders of the chosen anime to the SD card, to the same place, and accept replacing (nothing is duplicated). In the game on the Switch, press ZR until “by ARTIST” appears.', 'Falta llevarlo al Switch: copia las carpetas de los animes elegidos a la tarjeta SD, en el mismo lugar, y acepta reemplazar (nada queda duplicado). En el juego del Switch, pulsa ZR hasta que aparezca “por ARTISTA”.'),
+})
+
+T.update({"1 escolhido": ("1 chosen", "1 elegido")})
+
+T.update({
+    "<b>Privacidade:</b> o SwitchWave não coleta os seus dados. <a href='privacidade'>Ver o que fica no seu computador e o que vai para a internet (LGPD)</a>": ("<b>Privacy:</b> SwitchWave does not collect your data. <a href='privacidade'>See what stays on your computer and what goes to the internet</a>", "<b>Privacidad:</b> SwitchWave no recopila tus datos. <a href='privacidade'>Ver qué queda en tu ordenador y qué va a internet</a>"),
+    "O SwitchWave não coleta os seus dados. <a href='privacidade'>Privacidade</a>": ("SwitchWave does not collect your data. <a href='privacidade'>Privacy</a>", "SwitchWave no recopila tus datos. <a href='privacidade'>Privacidad</a>"),
+    'Privacidade — SwitchWave': ('Privacy — SwitchWave', 'Privacidad — SwitchWave'),
+})
+
+T.update({"terminando…": ("finishing…", "terminando…"), "Álbum": ("Album", "Álbum"), "Anime": ("Anime", "Anime")})
+
+T.update({
+    'Um clique: marcadas primeiro. Dois cliques: marcar ou desmarcar todas.': ('One click: ticked ones first. Double click: tick or untick all.', 'Un clic: marcadas primero. Doble clic: marcar o desmarcar todas.'),
+    'As marcadas vão para o fim da lista do jogo; as que já estão lá continuam lá.': ("The ticked ones go to the end of the game's list; the ones already there stay there.", 'Las marcadas van al final de la lista del juego; las que ya están allí se quedan.'),
+})
+
+T.update({
+    'Esta aba faz duas coisas com os animes na lista do jogo:': ("This tab does two things with the anime in the game's list:", 'Esta pestaña hace dos cosas con los animes en la lista del juego:'),
+    '<b>Juntar no fim da lista:</b> no jogo, os animes aparecem misturados com as outras músicas e podem ser difíceis de achar. O programa coloca um símbolo (~) na frente do nome do artista, e todos ficam juntos no fim da lista.': ("<b>Group at the end of the list:</b> in the game, anime are mixed with the other charts and can be hard to find. The program puts a symbol (~) before the artist's name, and they all stay together at the end of the list.", '<b>Juntar al final de la lista:</b> en el juego, los animes aparecen mezclados con las otras charts y pueden ser difíciles de encontrar. El programa pone un símbolo (~) delante del nombre del artista, y todos quedan juntos al final de la lista.'),
+    '<b>Pôr nome do anime:</b> ao lado do título, você vê de qual anime é a música, assim: Título (Nome do Anime).': ("<b>Add the anime's name:</b> next to the title, you see which anime the song is from, like this: Title (Anime Name).", '<b>Poner nombre del anime:</b> al lado del título, ves de qué anime es la canción, así: Título (Nombre del Anime).'),
+    'Nada é apagado e suas pontuações continuam. Para desfazer, marque só as que já foram mudadas: o botão passa a fazer o contrário.': ('Nothing is deleted and your scores stay. To undo, tick only the ones already changed: the button then does the opposite.', 'No se borra nada y tus puntuaciones se mantienen. Para deshacer, marca solo las que ya cambiaste: el botón pasa a hacer lo contrario.'),
+    '<b>1. Marque os animes</b> e clique no botão do que você quer fazer. A mudança é feita direto no cartão SD, sem copiar nada.': ('<b>1. Tick the anime</b> and click the button for what you want to do. The change is made straight on the SD card, nothing to copy.', '<b>1. Marca los animes</b> y haz clic en el botón de lo que quieres hacer. El cambio se hace directamente en la tarjeta SD, sin copiar nada.'),
+    '<b>2. Marque os animes</b> e clique no botão do que você quer fazer.': ('<b>2. Tick the anime</b> and click the button for what you want to do.', '<b>2. Marca los animes</b> y haz clic en el botón de lo que quieres hacer.'),
+    '<b>3. No jogo do Switch, aperte ZR</b> até aparecer “por ARTISTA” para ver os animes juntos. Pronto!': ('<b>3. In the game on the Switch, press ZR</b> until “by ARTIST” appears to see the anime together. Done!', '<b>3. En el juego del Switch, pulsa ZR</b> hasta que aparezca “por ARTISTA” para ver los animes juntos. ¡Listo!'),
+    'Ordem no jogo': ('Order in the game', 'Orden en el juego'),
+    'Nome no título': ('Name in the title', 'Nombre en el título'),
+    'Já tem': ('Has it', 'Ya lo tiene'),
+    'Falta': ('Missing', 'Falta'),
+    'Não achei': ('Not found', 'No encontrado'),
+    'Procurando…': ('Searching…', 'Buscando…'),
+    'Pôr nome do anime': ("Add the anime's name", 'Poner nombre del anime'),
+    'Pôr nome do anime ({0})': ("Add the anime's name ({0})", 'Poner nombre del anime ({0})'),
+    'Tirar nome do anime ({0})': ("Remove the anime's name ({0})", 'Quitar nombre del anime ({0})'),
+    'As marcadas já estão no fim da lista. Este botão desfaz: elas voltam para o meio das outras.': ('The ticked ones are already at the end of the list. This button undoes it: they go back among the others.', 'Las marcadas ya están al final de la lista. Este botón lo deshace: vuelven a estar entre las demás.'),
+    'No jogo, as marcadas vão para o fim da lista, todas juntas. As que já estão lá continuam lá.': ('In the game, the ticked ones go to the end of the list, all together. The ones already there stay there.', 'En el juego, las marcadas van al final de la lista, todas juntas. Las que ya están allí se quedan.'),
+    'Junta os animes no fim da lista do jogo, para achar mais fácil. Marque pelo menos um.': ("Groups the anime at the end of the game's list, easier to find. Tick at least one.", 'Junta los animes al final de la lista del juego, para encontrarlos más fácil. Marca al menos uno.'),
+    'As marcadas já têm o nome do anime. Este botão desfaz: o título volta a ficar sem ele.': ("The ticked ones already have the anime's name. This button undoes it: the title goes back to being without it.", 'Las marcadas ya tienen el nombre del anime. Este botón lo deshace: el título vuelve a quedar sin él.'),
+    'No jogo, o título das marcadas passa a mostrar de qual anime é: Título (Nome do Anime). A ordem não muda.': ('In the game, the title of the ticked ones shows which anime it is from: Title (Anime Name). The order does not change.', 'En el juego, el título de las marcadas pasa a mostrar de qué anime es: Título (Nombre del Anime). El orden no cambia.'),
+    'O programa ainda está procurando de qual anime são as marcadas.': ('The program is still finding out which anime the ticked ones are from.', 'El programa todavía está buscando de qué anime son las marcadas.'),
+    'O programa não achou de qual anime são as marcadas. Para escrever, use “Editar metadados” no cartão da chart.': ("The program did not find which anime the ticked ones are from. To write it, use “Edit metadata” on the chart's card.", 'El programa no encontró de qué anime son las marcadas. Para escribirlo, usa “Editar metadatos” en la tarjeta de la chart.'),
+    'Mostra no jogo de qual anime é cada música, ao lado do título. Marque pelo menos um.': ('Shows in the game which anime each song is from, next to the title. Tick at least one.', 'Muestra en el juego de qué anime es cada canción, al lado del título. Marca al menos uno.'),
+    'Pronto: o nome do anime saiu do título.': ("Done: the anime's name is out of the title.", 'Listo: el nombre del anime salió del título.'),
+})
+
+T.update({"Vai ficar assim no jogo: {0}": ("It will look like this in the game: {0}", "Quedará así en el juego: {0}")})
+
+T.update({"Ver as músicas de {0} no Modo Anime": ("See the songs of {0} in Anime Mode", "Ver las canciones de {0} en el Modo Anime")})
+
+T.update({
+    "Procurar por chart, artista ou anime…": ("Search by chart, artist or anime…", "Buscar por chart, artista o anime…"),
+    "Pesquisar por título, artista, anime, álbum, charter ou pasta…": (
+        "Search by title, artist, anime, album, charter or folder…", "Buscar por título, artista, anime, álbum, charter o carpeta…"),
+    "Buscar em todas: título, artista ou anime…": ("Search all: title, artist or anime…", "Buscar en todas: título, artista o anime…"),
+    "Filtrar por título, artista ou anime…": ("Filter by title, artist or anime…", "Filtrar por título, artista o anime…"),
+})
+
+T.update({" · {0} de anime": (" · {0} from anime", " · {0} de anime")})
+
+T.update({
+    "Encontrada (TV Size)": ("Found (TV Size)", "Encontrada (TV Size)"),
+    "Só existe a completa": ("Only the full version exists", "Solo existe la completa"),
+    "Só existe a TV Size": ("Only the TV Size exists", "Solo existe la TV Size"),
+    "Espere terminar a instalação para trocar a versão.": ("Wait for the installation to end before changing the version.",
+                                                            "Espera a que termine la instalación para cambiar la versión."),
+})
+
+T.update({"TV Size é o corte de ~1:30 usado na abertura do anime. “Full e TV Size” aceita as duas;\nescolhendo só uma, só ela aparece.": (
+    "TV Size is the ~1:30 cut used in the anime's opening. “Full and TV Size” accepts both;\nchoosing only one, only that one shows.",
+    "TV Size es el corte de ~1:30 usado en la apertura del anime. “Full y TV Size” acepta las dos;\neligiendo solo una, solo aparece esa.")})
+
+T.update({
+    "Qualquer versão": ("Any version", "Cualquier versión"),
+    "Gerar a completa com IA": ("Make the full one with AI", "Generar la completa con IA"),
+    "TV Size é o corte de ~1:30 usado na abertura do anime. “Qualquer versão” aceita as duas (a completa primeiro);\nescolhendo só uma, só ela aparece.": (
+        "TV Size is the ~1:30 cut used in the anime's opening. “Any version” accepts both (the full one first);\nchoosing only one, only that one shows.",
+        "TV Size es el corte de ~1:30 usado en la apertura del anime. “Cualquier versión” acepta las dos (la completa primero);\neligiendo solo una, solo aparece esa."),
+})

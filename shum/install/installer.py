@@ -29,7 +29,6 @@ CRLF = chr(13) + chr(10)
 REFUSE = {"CHART_INVALIDO": "o chart seria rejeitado pelo Switch Hero", "SEM_AUDIO": "o pacote não tem áudio",
           "SEM_TRILHA_5": "não há trilha de 5 trastes jogável", "SO_FLAC": "o áudio é só FLAC, que não toca no Switch"}
 
-
 @dataclass
 class InstallResult:
     ok: bool

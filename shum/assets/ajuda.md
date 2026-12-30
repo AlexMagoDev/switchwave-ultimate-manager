@@ -2,6 +2,10 @@
 
 O SwitchWave junta, organiza e prepara as músicas do **Switch Hero** num lugar só.
 
+### Coloque o cartão SD do Switch no PC (recomendado)
+
+O programa acha as músicas do cartão sozinho e salva direto nele: você não precisa copiar nada depois. Antes de tirar o cartão, use **Ejetar** no Windows. Se preferir, use uma pasta do PC e, no fim, copie as pastas para **switch › switch-hero › songs** no cartão.
+
 ### O que cada aba faz
 
 - **Início:** os primeiros passos e um resumo da sua biblioteca.

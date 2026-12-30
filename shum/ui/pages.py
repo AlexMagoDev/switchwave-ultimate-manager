@@ -214,6 +214,21 @@ def open_support_link(widget, url: str) -> None:
         QDesktopServices.openUrl(QUrl(url))
 
 
+def show_privacy(parent) -> None:
+    """The privacy notice (shum/assets/privacidade.md, the same text linked from the README)."""
+    from PySide6.QtWidgets import QDialog, QTextBrowser
+
+    dlg = QDialog(parent.window())
+    dlg.setAttribute(Qt.WA_DeleteOnClose)
+    dlg.setWindowTitle(tr("Privacidade — SwitchWave"))
+    dlg.resize(760, 680)
+    view = QTextBrowser(dlg)
+    view.setStyleSheet("QTextBrowser { font-size: 15px; padding: 10px; }")
+    view.setHtml(md_html(Path(localized_asset("privacidade.md")).read_text(encoding="utf-8")))
+    QVBoxLayout(dlg).addWidget(view)
+    dlg.show()
+
+
 class SettingsPage(QWidget):
     saved = Signal(Settings)
     setup_requested = Signal()
@@ -245,6 +260,10 @@ class SettingsPage(QWidget):
         box = QGroupBox(tr("Biblioteca"))
         form = QFormLayout(box)
         form.addRow(tr("Pasta das músicas"), row)
+        self.card_note = QLabel()
+        self.card_note.setObjectName("Muted")
+        self.card_note.setWordWrap(True)
+        form.addRow("", self.card_note)
         box_safe = QGroupBox(tr("Jogo e segurança"))
         form_safe = QFormLayout(box_safe)
         from ..library.issues import GAMES
@@ -368,6 +387,13 @@ class SettingsPage(QWidget):
         legal.setObjectName("Muted")
         legal.setStyleSheet("font-size: 13px; padding-top: 6px;")
         al.addWidget(legal)
+        self.privacy = QLabel(tr("<b>Privacidade:</b> o SwitchWave não coleta os seus dados. <a href='privacidade'>Ver o que fica "
+                                 "no seu computador e o que vai para a internet (LGPD)</a>"))
+        self.privacy.setTextFormat(Qt.RichText)
+        self.privacy.setWordWrap(True)
+        self.privacy.setStyleSheet("font-size: 13px; padding-top: 6px;")
+        self.privacy.linkActivated.connect(lambda _: show_privacy(self))
+        al.addWidget(self.privacy)
         save = QPushButton(tr("Aplicar configurações"))
         save.setObjectName("Primary")
         save.clicked.connect(self._save)
@@ -454,6 +480,14 @@ class SettingsPage(QWidget):
             s.setVolume(0.55)
             self._preview.append(s)
             QTimer.singleShot(150 + 900 * i, s.play)
+
+    def show_card(self, on: bool, songs: str) -> None:
+        self.card_note.setVisible(on)
+        self.card_note.setText(
+            tr("✓ Cartão SD do Switch conectado: o programa está usando {0}. A pasta acima volta a valer quando ele "
+               "for retirado.").format(songs) if songs else
+            tr("Recomendado: coloque o cartão SD do Switch no PC. O programa acha as músicas sozinho e salva direto nele, "
+               "sem copiar nada depois."))
 
     def _browse(self) -> None:
         d = QFileDialog.getExistingDirectory(self, tr("Escolha a pasta das músicas"), self.library.text())

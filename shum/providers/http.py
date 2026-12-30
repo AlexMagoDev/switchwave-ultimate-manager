@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import http.client
 import json
 import threading
 import time
@@ -27,11 +28,26 @@ class RateLimiter:
     def __init__(self, min_interval: float):
         self.min_interval = min_interval
         self._last = 0.0
+        self._until = 0.0  # the site's own count is spent: nothing more until it starts again
         self._lock = threading.Lock()
+
+    def note(self, headers) -> None:
+        """What the site says about its limit (X-RateLimit-Remaining / -Reset, seconds since 1970): the last few
+        questions are left alone and the next ones wait for its new count."""
+        try:
+            left, reset = int(headers.get("X-RateLimit-Remaining")), float(headers.get("X-RateLimit-Reset"))
+        except (TypeError, ValueError, AttributeError):
+            return
+        if left <= 3:
+            self._until = time.monotonic() + min(65.0, max(0.0, reset - time.time()) + 0.5)
+
+    def hold(self, seconds: float) -> None:
+        """Nobody asks anything for a while."""
+        self._until = max(self._until, time.monotonic() + seconds)
 
     def wait(self) -> None:
         with self._lock:
-            delay = self._last + self.min_interval - time.monotonic()
+            delay = max(self._last + self.min_interval, self._until) - time.monotonic()
             if delay > 0:
                 time.sleep(delay)
             self._last = time.monotonic()
@@ -56,6 +72,8 @@ def post_json(url: str, payload: dict, limiter: RateLimiter | None = None, timeo
     req = urllib.request.Request(url, data=json.dumps(payload).encode(), method="POST",
                                  headers={"Content-Type": "application/json", "User-Agent": USER_AGENT})
     with _open(req, timeout) as r:
+        if limiter:
+            limiter.note(r.headers)
         data = r.read(20 * 1024 * 1024)
     try:
         return json.loads(data)
@@ -122,6 +140,15 @@ def download(url: str, dest: str, max_bytes: int, progress: Callable[[int, int],
     if limiter:
         limiter.wait()
     req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+    try:
+        return _stream(req, dest, max_bytes, progress, cancel)
+    except (OSError, http.client.HTTPException) as e:  # the line fell half way, or the disk is full
+        if getattr(e, "errno", 0) == 28:
+            raise HttpError("Falta espaço no disco") from None
+        raise HttpError("A conexão caiu no meio do download") from None
+
+
+def _stream(req, dest: str, max_bytes: int, progress, cancel) -> int:
     done = 0
     with _open(req, 60) as r, open(dest, "xb") as f:
         total = int(r.headers.get("Content-Length") or 0)

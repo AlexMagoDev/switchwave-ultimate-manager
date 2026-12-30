@@ -5,43 +5,131 @@ Only the song title and artist are sent; nothing from the library. Previews are 
 
 from __future__ import annotations
 
+import re
 import time
 import urllib.parse
 
 from ..matching.normalize import match_key
-from .http import RateLimiter, get_json
+from .http import HttpError, RateLimiter, get_json
 
-SEARCH = "https://api.deezer.com/search?limit=5&q="
+SEARCH = "https://api.deezer.com/search?limit=10&q="
+_itunes_limiter = RateLimiter(1.0)
 _limiter = RateLimiter(0.1)  # Deezer allows 50 requests in 5 s: one every 0.1 s keeps within it
 _cache: dict[tuple[str, str], tuple[float, dict | None]] = {}
 TTL = 20 * 60  # the preview links expire
 
 
+# somebody else singing or playing it: never the song asked for, unless the name asked for says so too
+_COPY = re.compile(r"\bcover(ed|s)?\b|karaoke|カラオケ|オルゴール|\borgel\b|music box|\bmelody\b|\btribute\b|made famous|"
+                   r"originally performed|in the style of|歌ってみた|\bnightcore\b|\b8[- ]?bit\b|\blullaby\b|off vocal|"
+                   r"\binstrumental\b|\bpiano (ver|arr|solo)|\bguitar (ver|arr)|\[mixed\]", re.I)
+
+
+def artist_names(artist: str) -> list[str]:
+    """Every way the artist may be written in a store: "アルファ (ALPHA)" is both names; "A feat. B": A."""
+    from ..matching.identify import split_artists
+    from ..matching.japanese import auto_romaji, has_japanese
+
+    out = [artist, re.sub(r"\s*[\(\[（].*$", "", artist or ""), *re.findall(r"[\(\[（]\s*(?:CV[.:：]?\s*)?([^\)\]）]+)", artist or "")]
+    out += [x for a in list(out) for x in split_artists(a)[:1]]
+    out += [auto_romaji(a) for a in list(out) if has_japanese(a)]
+    return list(dict.fromkeys(a.strip() for a in out if len(match_key(a)) >= 2))
+
+
+def by_artist(track_artist: str, artist: str) -> bool:
+    from rapidfuzz import fuzz
+
+    got = match_key(track_artist)
+    for a in artist_names(artist):
+        want = match_key(a)
+        if want == got or min(len(want), len(got)) >= 3 and (want in got or got in want or fuzz.token_sort_ratio(want, got) >= 88
+                                                             or fuzz.ratio(want.replace(" ", ""), got.replace(" ", "")) >= 88):
+            return True
+    return False
+
+
 def pick(data: list, name: str, artist: str, length_ms: int = 0) -> dict | None:
-    """The first result by the same artist (else the first one) that has a preview. With the chart's length,
-    the version whose length is closest (a live or extended version is a different song for the chart)."""
+    """The song itself, by who sings it: the same artist and title; else the same artist, when the store writes the
+    title in Japanese; else (the artist written in a way nobody can compare) the best known song of that very title.
+    Never a cover, a karaoke or a music box version. With the chart's length, the version whose length is closest."""
+    from ..matching.finder import title_similarity
+    from ..matching.japanese import has_japanese
+
+    clean = _cover_queries(name, "")[-1][0] if name else name
+
+    def right(title: str) -> bool:
+        parts = [title, re.sub(r"\s*[\(\[（].*$", "", title), *re.split(r"\s+[-–—/]\s+", title)]
+        return any(title_similarity([name, clean], x) >= 85 for x in parts if x.strip())
+
+    def who(t) -> str:
+        return (t.get("artist") or {}).get("name", "")
+
     usable = [t for t in data if isinstance(t, dict) and t.get("preview")]
-    want = match_key(artist)
-    same = [t for t in usable if want and want in match_key((t.get("artist") or {}).get("name", ""))]
-    pool = same or usable
+    if not _COPY.search(name or ""):
+        # (the album's name only counts against somebody else: the artist's own album may be called "Melody")
+        usable = [t for t in usable if not _COPY.search(t.get("title", "")) and (
+            by_artist(who(t), artist) or not _COPY.search((t.get("album") or {}).get("title", "")))]
+    same = [t for t in usable if by_artist(who(t), artist)] if match_key(artist) else []
+    pool = [t for t in same if right(t.get("title", ""))] or \
+           [t for t in same if has_japanese(t.get("title", "")) != has_japanese(name)][:1]
+    if not pool:
+        # another artist only when the two names cannot be compared (one in Japanese, the other in our letters)
+        pool = sorted((t for t in usable if right(t.get("title", "")) and (
+            not match_key(artist) or has_japanese(who(t)) != has_japanese(artist))), key=lambda t: -(t.get("rank") or 0))[:1]
+    if not re.search(r"\btv\b", name or "", re.I):  # the whole song before its cut for TV
+        pool = sorted(pool, key=lambda t: bool(re.search(r"\btv\b", t.get("title", ""), re.I)))
     if length_ms and pool:
         pool = sorted(pool, key=lambda t: abs((t.get("duration") or 0) * 1000 - length_ms))  # stable: rank kept
     t = (pool or [None])[0]
     if not t:
         return None
     return {"url": t["preview"], "cover": (t.get("album") or {}).get("cover_medium", ""),
-            "title": t.get("title", name), "artist": (t.get("artist") or {}).get("name", artist),
+            "title": t.get("title", name), "artist": who(t) or artist,
             "duration_ms": int(t.get("duration") or 0) * 1000}
+
+
+def _itunes_jp(text: str, fetch) -> list[dict]:
+    """iTunes Japan's answer in Deezer's words."""
+    doc = fetch("https://itunes.apple.com/search?entity=song&limit=10&country=jp&term=" + urllib.parse.quote(text), _itunes_limiter)
+    return [{"title": r.get("trackName", ""), "artist": {"name": r.get("artistName", "")}, "preview": r.get("previewUrl", ""),
+             "album": {"title": r.get("collectionName", ""), "cover_medium": (r.get("artworkUrl100") or "").replace("100x100bb", "300x300bb")},
+             "duration": (r.get("trackTimeMillis") or 0) // 1000}
+            for r in (doc or {}).get("results") or [] if isinstance(r, dict)]
 
 
 def find_preview(name: str, artist: str, fetch=get_json, length_ms: int = 0) -> dict | None:
     key = (name.strip(), artist.strip(), length_ms // 5000)
     hit = _cache.get(key)
     if not hit or time.time() - hit[0] > TTL:
-        doc = fetch(SEARCH + urllib.parse.quote(f"{artist} {name}".strip()), _limiter)
-        hit = _cache[key] = (time.time(), pick(doc.get("data") or [] if isinstance(doc, dict) else [], name, artist,
-                                               length_ms))
+        clean = _cover_queries(name, "")[-1][0] if name.strip() else name
+        got, seen, loose = None, set(), None
+        # the artist's plain names too: with "アルファ (ALPHA)" the store answers with covers first
+        names = sorted(artist_names(artist), key=lambda a: not a.isascii()) or [artist]
+        for q in dict.fromkeys(x.strip() for x in (f"{artist} {name}", *(f"{a} {clean}" for a in names[:3]))):
+            if q in seen:
+                continue
+            seen.add(q)
+            doc = fetch(SEARCH + urllib.parse.quote(q), _limiter)
+            got = pick(doc.get("data") or [] if isinstance(doc, dict) else [], name, artist, length_ms)
+            if got and (not match_key(artist) or by_artist(got["artist"], artist)):
+                break
+            loose, got = loose or got, None
+        if not got and match_key(artist):  # the Japanese store has many anime songs Deezer does not
+            for q in dict.fromkeys(f"{a} {clean}" for a in names[:2]):
+                try:
+                    got = pick(_itunes_jp(q, fetch), name, artist, length_ms)
+                except (HttpError, OSError, ValueError):
+                    break  # busy: only an extra way
+                if got:
+                    break
+        hit = _cache[key] = (time.time(), got or loose)
     return hit[1]
+
+
+def song_facts(name: str, artist: str, fetch=get_json) -> dict | None:
+    """The real song's length, cover and title in the store, by the artist asked for (never a cover's); None: unknown."""
+    p = find_preview(name, artist, fetch)
+    return {"seconds": p["duration_ms"] // 1000, "cover": p["cover"], "title": p["title"]} if p else None
 
 
 def other_version(preview: dict | None, length_ms: int) -> bool:
@@ -167,7 +255,9 @@ def find_hd_cover(name: str, artist: str = "", fetch=get_json, deadline: float =
         doc = fetch(SEARCH + urllib.parse.quote(q), _limiter)
         data = [t for t in (doc or {}).get("data") or [] if isinstance(t, dict)]
         data = [t for t in data if right(t.get("title", ""))]
-        same = [t for t in data if want and want in match_key((t.get("artist") or {}).get("name", ""))]
+        data = [t for t in data if _COPY.search(name) or not _COPY.search(
+            f"{t.get('title', '')} {(t.get('album') or {}).get('title', '')}")]
+        same = [t for t in data if want and by_artist((t.get("artist") or {}).get("name", ""), artist)]
         for t in same or ([] if want else data):
             url = (t.get("album") or {}).get("cover_xl") or ""
             if url:
@@ -218,6 +308,28 @@ def find_hd_cover(name: str, artist: str = "", fetch=get_json, deadline: float =
             continue
         if url:
             return url
+    return ""
+
+
+
+def find_genre(name: str, artist: str, fetch=get_json) -> str:
+    """The song's genre in iTunes ("Anime", "J-Pop", "Rock"…), "" when not found. Anime wins: the same song is there as
+    J-Pop on one album and as Anime on another. Only title and artist are sent."""
+    from ..matching.finder import title_similarity
+
+    for q, art in _cover_queries(name, artist)[:3]:
+        want = match_key(art)
+        if not want:
+            return ""
+        try:
+            doc = fetch(ITUNES + urllib.parse.quote(q), _limiter)
+        except Exception:  # noqa: BLE001 - offline or busy: the chart goes without a genre
+            return ""
+        found = [str(t.get("primaryGenreName") or "") for t in (doc or {}).get("results") or [] if isinstance(t, dict)
+                 and want in match_key(t.get("artistName", "")) and title_similarity([name], t.get("trackName", "")) >= 85]
+        found = [g for g in found if g]
+        if found:
+            return "Anime" if "Anime" in found else found[0]
     return ""
 
 

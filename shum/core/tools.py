@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import glob
 import hashlib
+import importlib
 import os
 import re
 import shutil
@@ -26,11 +27,12 @@ import sys
 import tempfile
 import time
 import zipfile
+import zipimport
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
-from ..providers.http import HttpError, download, get_json
+from ..providers.http import HttpError, download, get_json, get_text
 
 GITHUB = "https://api.github.com/repos/{repo}/releases/latest"
 NO_WINDOW = 0x08000000 if os.name == "nt" else 0
@@ -64,6 +66,8 @@ TOOLS = {
     "chartgen": ("chartgen", "Gerador de charts com IA", "3 GB, mais 2,5 GB no primeiro uso"),
     "ytdlp": ("yt-dlp", "Baixa vídeos do YouTube (versão mais nova que a do programa)", "3 MB"),
 }
+NAME = ".arquivo"  # the name of that file (FFmpeg's says its version)
+RETRY_WAIT = 3.0  # seconds before a download that fell is tried again
 MARK = ".sha256"  # SHA-256 of the official file a program was installed from: tells whether there is a newer one
 
 
@@ -148,10 +152,25 @@ def find_ytdlp() -> str:
     return "(embutido no programa)" if importlib.util.find_spec("yt_dlp") else ""
 
 
-def use_ytdlp() -> None:
-    """The downloaded yt-dlp (newer) wins over the copy built into the program; drops an already loaded one."""
+def _good_ytdlp(path: str | Path) -> bool:
+    try:
+        with zipfile.ZipFile(path) as z:
+            return {"yt_dlp/__init__.py", "yt_dlp/version.py"} <= set(z.namelist())
+    except (OSError, zipfile.BadZipFile):
+        return False
+
+
+def use_ytdlp(changed: bool = False) -> None:
+    """The downloaded yt-dlp (newer) wins over the copy built into the program; drops an already loaded one.
+    changed: its file was just replaced (Python would go on reading the new file by the old one's index). A damaged
+    file is left out: the built-in copy works."""
     z = str(tools_dir() / "ytdlp" / "yt-dlp.zip")
-    if os.path.isfile(z) and z not in sys.path:
+    if changed and z in sys.path:
+        sys.path.remove(z)
+        sys.path_importer_cache.pop(z, None)
+        getattr(zipimport, "_zip_directory_cache", {}).pop(z, None)
+        importlib.invalidate_caches()
+    if os.path.isfile(z) and z not in sys.path and _good_ytdlp(z):
         sys.path.insert(0, z)
         for name in [m for m in sys.modules if m == "yt_dlp" or m.startswith(("yt_dlp.", "yt_dlp_ejs"))]:
             del sys.modules[name]
@@ -209,6 +228,52 @@ def latest_release(repo: str, fetch=get_json) -> dict:
         raise ToolError(f"Não consegui consultar o GitHub ({e}). Confira a internet e tente de novo.") from None
 
 
+LIST = "https://api.github.com/repos/{repo}/releases?per_page=8"
+# where each project publishes the SHA-256 of its files: the way in when GitHub's API refuses (it allows 60 questions an
+# hour for everybody behind the same internet address)
+SUMS = {"BtbN/FFmpeg-Builds": ("releases/download/latest/", "checksums.sha256"),
+        "yt-dlp/yt-dlp": ("releases/latest/download/", "SHA2-256SUMS"),
+        "denoland/deno": ("releases/latest/download/", "deno-x86_64-pc-windows-msvc.zip.sha256sum")}
+
+
+def _from_sums(repo: str, text=get_text) -> dict:
+    """A release as the API tells it, made from the project's own list of SHA-256."""
+    where, name = SUMS[repo]
+    base = f"https://github.com/{repo}/{where}"
+    doc = text(base + name, max_bytes=1 << 20)
+    rows = re.findall(r"^([0-9a-fA-F]{64})\s+\*?(\S+)\s*$", doc, re.M)
+    if not rows:  # one file alone: only its hash is there
+        rows = [(h, name.rsplit(".", 1)[0]) for h in re.findall(r"\b[0-9a-fA-F]{64}\b", doc)[:1]]
+    return {"assets": [{"name": n, "browser_download_url": base + n, "size": 0, "digest": "sha256:" + h.lower()}
+                       for h, n in rows]}
+
+
+def find_asset(repo: str, pattern: str, prefer=None, fetch=get_json, text=None) -> Asset:
+    """The official file, whatever goes wrong with one way to it: the newest release; the ones before it (a release
+    just made may still be without its files, or name them another way); the project's list of SHA-256."""
+    text = text or (get_text if fetch is get_json else None)
+    try:
+        return pick_asset(latest_release(repo, fetch), pattern, prefer)
+    except ToolError as first:
+        try:
+            older = fetch(LIST.format(repo=repo), headers={"Accept": "application/vnd.github+json"}, retries=0)
+        except HttpError:
+            older = []
+        for rel in older if isinstance(older, list) else []:
+            if rel.get("draft") or rel.get("prerelease") and repo not in ("BtbN/FFmpeg-Builds",):
+                continue
+            try:
+                return pick_asset(rel, pattern, prefer)
+            except ToolError:
+                continue
+        if text is not None and repo in SUMS:
+            try:
+                return pick_asset(_from_sums(repo, text), pattern, prefer)
+            except (HttpError, ToolError):
+                pass
+        raise first
+
+
 def pick_asset(release: dict, pattern: str, prefer=None) -> Asset:
     rx = re.compile(pattern)
     cands = [a for a in release.get("assets") or [] if rx.fullmatch(a.get("name", ""))]
@@ -226,11 +291,19 @@ def fetch_verified(asset: Asset, folder: Path, progress: Progress | None, cancel
     if not asset.url.startswith("https://github.com/"):
         raise ToolError("Endereço de download inesperado; nada foi baixado")
     dest = folder / asset.name
-    try:
-        dl(asset.url, str(dest), max_bytes, (lambda d, t: progress(d, t or asset.size, asset.name)) if progress
-           else None, cancel)
-    except HttpError as e:
-        raise ToolError(f"O download de {asset.name} falhou: {e}") from None
+    if asset.size and shutil.disk_usage(folder).free < asset.size * 3 + (50 << 20):
+        raise ToolError(f"Falta espaço no disco para baixar {asset.name} ({asset.size * 3 >> 20} MB livres)")
+    for attempt in range(3):  # the line may fall: twice more before giving up
+        dest.unlink(missing_ok=True)
+        try:
+            dl(asset.url, str(dest), max_bytes, (lambda d, t: progress(d, t or asset.size, asset.name)) if progress
+               else None, cancel)
+            break
+        except HttpError as e:
+            dest.unlink(missing_ok=True)
+            if attempt == 2 or cancel and cancel() or "espaço" in str(e) or e.code in (401, 403, 404, 410):
+                raise ToolError(f"O download de {asset.name} falhou: {e}") from None
+            time.sleep(RETRY_WAIT * (attempt + 1))
     h = hashlib.sha256()
     with open(dest, "rb") as f:
         for chunk in iter(lambda: f.read(1 << 20), b""):
@@ -262,14 +335,47 @@ def _extract(zip_path: Path, dest: Path, want: Callable[[str], str | None]) -> i
 
 
 def _swap_in(staged: Path, final: Path) -> None:
-    """Replace `final` with `staged` (both inside tools_dir)."""
-    old = final.with_name(final.name + ".antigo")
-    if old.exists():
-        shutil.rmtree(old, ignore_errors=True)
-    if final.exists():
-        os.replace(final, old)
-    os.replace(staged, final)
+    """Replace `final` with `staged` (both inside tools_dir). In use now (a conversion running): the one there is put
+    back, so there is always a working copy."""
+    old = final.with_name(f"{final.name}.antigo{time.monotonic_ns()}")
+    try:
+        if final.exists():
+            os.replace(final, old)
+        os.replace(staged, final)
+    except OSError:
+        if old.exists() and not final.exists():
+            os.replace(old, final)
+        raise ToolError("Ele está em uso agora. A versão que já estava instalada continua valendo; a nova entra na "
+                        "próxima vez que o programa abrir.") from None
     shutil.rmtree(old, ignore_errors=True)
+
+
+def clean_leftovers() -> None:
+    """Old copies and temporary folders of an install that was cut off (more than a day ago)."""
+    try:
+        for p in tools_dir().iterdir():
+            if p.is_dir() and (".antigo" in p.name or p.name.startswith(".")) and time.time() - p.stat().st_mtime > 86400:
+                shutil.rmtree(p, ignore_errors=True)
+    except OSError:
+        pass
+
+
+def _works(exe: Path, *args: str) -> bool:
+    """Does the program just unpacked really open? (a broken build, a missing part, the antivirus)"""
+    for wait in (0, 3):  # (the antivirus may hold a new file for a moment)
+        time.sleep(wait)
+        try:
+            if subprocess.run([str(exe), *args], capture_output=True, timeout=60, stdin=subprocess.DEVNULL,
+                              creationflags=NO_WINDOW).returncode == 0:
+                return True
+        except (OSError, subprocess.TimeoutExpired):
+            continue
+    return False
+
+
+def _must_work(exe: Path, name: str, *args: str) -> None:
+    if not _works(exe, *args):
+        raise ToolError(f"O {name} baixado não abriu neste PC (o antivírus pode ter bloqueado). Nada foi trocado")
 
 
 def _version_key(a: dict) -> tuple:
@@ -280,9 +386,12 @@ def _version_key(a: dict) -> tuple:
 # ------------------------------------------------------------------ installers
 
 
+# "n9.1-latest" in their fixed release, "n9.1-69-g8cae55430e" in the one of the day (GitHub names either the latest)
+FFMPEG_ASSET = r"ffmpeg-n\d+\.\d+(?:\.\d+)?-(?:latest|(?:\d+-g)?[0-9a-f]+)-win64-gpl-shared-\d+\.\d+\.zip"
+
+
 def install_ffmpeg(progress: Progress | None = None, cancel=None, fetch=get_json, dl=download) -> str:
-    rel = latest_release("BtbN/FFmpeg-Builds", fetch)
-    asset = pick_asset(rel, r"ffmpeg-n\d+\.\d+-latest-win64-gpl-shared-\d+\.\d+\.zip", _version_key)
+    asset = find_asset("BtbN/FFmpeg-Builds", FFMPEG_ASSET, _version_key, fetch)
     return _install_zip("ffmpeg", asset, 400 << 20, _ffmpeg_member, "ffmpeg.exe", progress, cancel, dl)
 
 
@@ -294,8 +403,7 @@ def _ffmpeg_member(n: str) -> str | None:
 
 
 def install_deno(progress: Progress | None = None, cancel=None, fetch=get_json, dl=download) -> str:
-    rel = latest_release("denoland/deno", fetch)
-    asset = pick_asset(rel, r"deno-x86_64-pc-windows-msvc\.zip")
+    asset = find_asset("denoland/deno", r"deno-x86_64-pc-windows-msvc\.zip", None, fetch)
     return _install_zip("deno", asset, 300 << 20, lambda n: "deno.exe" if n.lower().endswith("deno.exe") else None,
                         "deno.exe", progress, cancel, dl)
 
@@ -310,7 +418,9 @@ def _install_zip(key: str, asset: Asset, max_bytes: int, want, exe: str, progres
         staged.mkdir()
         if not _extract(z, staged, want) or not (staged / exe).is_file():
             raise ToolError(f"O pacote de {TOOLS[key][0]} não tem {exe}")
+        _must_work(staged / exe, TOOLS[key][0], "-version" if key == "ffmpeg" else "--version")
         (staged / MARK).write_text(asset.sha256, encoding="ascii")
+        (staged / NAME).write_text(asset.name, encoding="utf-8")
         _swap_in(staged, root / key)
     finally:
         shutil.rmtree(work, ignore_errors=True)
@@ -320,9 +430,8 @@ def _install_zip(key: str, asset: Asset, max_bytes: int, want, exe: str, progres
 
 def install_7zip(progress: Progress | None = None, cancel=None, fetch=get_json, dl=download,
                  run=subprocess.run) -> str:
-    rel = latest_release("ip7z/7zip", fetch)
-    tool = pick_asset(rel, r"7zr\.exe")
-    setup = pick_asset(rel, r"7z\d+-x64\.exe")
+    tool = find_asset("ip7z/7zip", r"7zr\.exe", None, fetch)
+    setup = find_asset("ip7z/7zip", r"7z\d+-x64\.exe", None, fetch)
     root = tools_dir()
     root.mkdir(parents=True, exist_ok=True)
     work = Path(tempfile.mkdtemp(prefix=".7zip-", dir=root))
@@ -335,6 +444,7 @@ def install_7zip(progress: Progress | None = None, cancel=None, fetch=get_json, 
                 capture_output=True, timeout=120, creationflags=NO_WINDOW)
         if r.returncode != 0 or not (out / "7z.exe").is_file() or not (out / "7z.dll").is_file():
             raise ToolError("Não consegui extrair o 7-Zip")
+        _must_work(out / "7z.exe", "7-Zip")
         (out / MARK).write_text(setup.sha256, encoding="ascii")
         _swap_in(out, root / "7zip")
     finally:
@@ -344,13 +454,13 @@ def install_7zip(progress: Progress | None = None, cancel=None, fetch=get_json, 
 
 
 def install_ytdlp(progress: Progress | None = None, cancel=None, fetch=get_json, dl=download) -> str:
-    asset = pick_asset(latest_release("yt-dlp/yt-dlp", fetch), r"yt-dlp")  # the official zipapp (pure Python)
+    asset = find_asset("yt-dlp/yt-dlp", r"yt-dlp", None, fetch)  # the official zipapp (pure Python)
     root = tools_dir()
     root.mkdir(parents=True, exist_ok=True)
     work = Path(tempfile.mkdtemp(prefix=".ytdlp-", dir=root))
     try:
         f = fetch_verified(asset, work, progress, cancel, 50 << 20, dl)
-        if not zipfile.is_zipfile(f):
+        if not _good_ytdlp(f):
             raise ToolError("O yt-dlp baixado não é o pacote esperado; nada foi trocado")
         staged = work / "ytdlp"
         staged.mkdir()
@@ -359,26 +469,45 @@ def install_ytdlp(progress: Progress | None = None, cancel=None, fetch=get_json,
         _swap_in(staged, root / "ytdlp")
     finally:
         shutil.rmtree(work, ignore_errors=True)
-    use_ytdlp()
+    use_ytdlp(changed=True)
     return str(root / "ytdlp" / "yt-dlp.zip")
 
 
 def check_updates(fetch=get_json) -> list[str]:
     """Programs this app installed (in tools_dir) whose newest official file differs from the installed one.
     Offline or GitHub unreachable: those are skipped (nothing to report, nothing changed)."""
+    clean_leftovers()
     out = []
     for key, (repo, pattern, prefer) in RELEASES.items():
         folder = tools_dir() / key
-        if not folder.is_dir():
+        if not folder.is_dir() and key != "ytdlp":
             continue
         try:
-            latest = pick_asset(latest_release(repo, fetch), pattern, prefer).sha256
-        except ToolError:
+            latest = find_asset(repo, pattern, prefer, fetch)
+            if not folder.is_dir():
+                out.append(key)  # only the yt-dlp inside the program, as old as it is: YouTube changes every few weeks
+            elif key == "ffmpeg":
+                # a new build of the same version comes out every day (90 MB): only a newer version is worth it
+                if prefer({"name": latest.name}) > _ffmpeg_here(folder):
+                    out.append(key)
+            elif not (folder / MARK).is_file() or (folder / MARK).read_text(encoding="ascii").strip() != latest.sha256:
+                out.append(key)
+        except (ToolError, OSError, ValueError):
             continue
-        mark = folder / MARK
-        if not mark.is_file() or mark.read_text(encoding="ascii").strip() != latest:
-            out.append(key)
     return out
+
+
+def _ffmpeg_here(folder: Path) -> tuple:
+    """(major, minor) of the FFmpeg installed: by the name of its file, or asked to itself; (0, 0) when it does not open."""
+    if (folder / NAME).is_file():
+        return _version_key({"name": (folder / NAME).read_text(encoding="utf-8")})
+    try:
+        r = subprocess.run([str(folder / "ffmpeg.exe"), "-version"], capture_output=True, text=True, timeout=30,
+                           creationflags=NO_WINDOW)
+        m = re.search(r"version n?(\d+)\.(\d+)", r.stdout or "")
+        return (int(m.group(1)), int(m.group(2))) if m else (0, 0)
+    except (OSError, subprocess.TimeoutExpired):
+        return (0, 0)
 
 
 def install_chartgen(progress: Progress | None = None, cancel=None, cpu_only: bool = False, dl=download,
@@ -404,9 +533,7 @@ def install_chartgen(progress: Progress | None = None, cancel=None, cpu_only: bo
     step = _stepper(CODE, progress, cancel, popen, total=12 + 14 + (600 if cuda else 120) + 130 + 6 + 4)
     py312 = _ensure_py312(progress, cancel, dl, run, step)
     venv = gen_venv()
-    py = venv / "Scripts" / "python.exe"
-    if not py.is_file():
-        step([py312, "-m", "venv", str(venv)], "Criando o ambiente do gerador…")
+    py = _make_venv(py312, venv, step, run, "Criando o ambiente do gerador…")
     step([str(py), "-m", "pip", "install", "--upgrade", "pip", "--quiet"], "Atualizando o pip…")
     step([str(py), "-m", "pip", "install", "--no-cache-dir", "torch==2.9.1", "torchaudio==2.9.1", "--index-url",
           TORCH_CUDA if cuda else TORCH_CPU],
@@ -451,6 +578,22 @@ _SECS = {"Criando o ambiente": 12, "Atualizando o pip": 14, "Instalando o Python
          "Baixando o PyTorch para a CPU": 120, "Baixando o PyTorch para a placa NVIDIA": 600,
          "Baixando o ROCm": 420, "Baixando o PyTorch da AMD": 200, "Instalando o resto": 130,
          "Instalando o basic-pitch": 6}
+
+
+def _make_venv(py312: str, venv: Path, step, run, what: str) -> Path:
+    """The environment's python.exe; one cut off half way (no pip in it) is made again instead of failing for ever."""
+    py = venv / "Scripts" / "python.exe"
+    if py.is_file():
+        try:
+            ok = run([str(py), "-m", "pip", "--version"], capture_output=True, text=True, timeout=120,
+                     creationflags=NO_WINDOW).returncode == 0
+        except (OSError, subprocess.TimeoutExpired):
+            ok = False
+        if ok:
+            return py
+        shutil.rmtree(venv, ignore_errors=True)
+    step([py312, "-m", "venv", str(venv)], what)
+    return py
 
 
 def _stepper(folder, progress, cancel, popen, total: int = 0):
@@ -614,9 +757,7 @@ def install_chartgen_amd(chartgen_folder: str, progress: Progress | None = None,
 
     py312 = _ensure_py312(progress, cancel, dl, run, step)
     venv = amd_venv()
-    py = venv / "Scripts" / "python.exe"
-    if not py.is_file():
-        step([py312, "-m", "venv", str(venv)], "Criando o ambiente do chartgen para placa AMD…")
+    py = _make_venv(py312, venv, step, run, "Criando o ambiente do chartgen para placa AMD…")
     step([str(py), "-m", "pip", "install", "--upgrade", "pip", "--quiet"], "Atualizando o pip…")
     step([str(py), "-m", "pip", "install", "--no-cache-dir", *AMD_SDK], "Baixando o ROCm da AMD…")
     step([str(py), "-m", "pip", "install", "--no-cache-dir", *AMD_TORCH], "Baixando o PyTorch da AMD…")
@@ -637,7 +778,7 @@ INSTALLERS = {"ffmpeg": install_ffmpeg, "deno": install_deno, "7zip": install_7z
               "ytdlp": install_ytdlp}
 # key -> (GitHub repo, asset name, preference): the same files the installers use, for check_updates
 RELEASES = {
-    "ffmpeg": ("BtbN/FFmpeg-Builds", r"ffmpeg-n\d+\.\d+-latest-win64-gpl-shared-\d+\.\d+\.zip", _version_key),
+    "ffmpeg": ("BtbN/FFmpeg-Builds", FFMPEG_ASSET, _version_key),
     "deno": ("denoland/deno", r"deno-x86_64-pc-windows-msvc\.zip", None),
     "7zip": ("ip7z/7zip", r"7z\d+-x64\.exe", None),
     "ytdlp": ("yt-dlp/yt-dlp", r"yt-dlp", None),

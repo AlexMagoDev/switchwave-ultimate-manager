@@ -2,6 +2,10 @@
 
 SwitchWave gathers, organizes and prepares the songs for **Switch Hero** in one place.
 
+### Put the Switch SD card in the PC (recommended)
+
+The program finds the charts on the card by itself and saves straight to it: nothing to copy afterwards. Before removing the card, use **Eject** in Windows. If you prefer, use a folder on the PC and copy the folders to **switch › switch-hero › songs** on the card at the end.
+
 ### What each tab does
 
 - **Home:** getting started and a summary of your library.

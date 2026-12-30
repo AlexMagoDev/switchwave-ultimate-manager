@@ -52,6 +52,15 @@ def needs_fix(text: str) -> bool:
     return any(not (32 <= ord(c) < 127) and unicodedata.category(c) != "Mn" for c in t)
 
 
+def _latin_beside(artist: str) -> str:
+    """An artist written both ways, "日本語 (Latin Name)" or "Latin Name (日本語)": the Latin one."""
+    m = re.match(r"^(.*?)\s*[(（\[]([^()（）\[\]]+)[)）\]]\s*$", artist or "")
+    if not m:
+        return ""
+    return next((to_ascii(x) for x in (m.group(2).strip(), m.group(1).strip())
+                 if not needs_fix(x) and sum(c.isalpha() for c in x) >= 2 and not re.match(r"(?i)cv\b|feat|ft\b", x)), "")
+
+
 def display_fields(name: str, artist: str, official_name: str = "", official_artist: str = "",
                    source: str = "") -> dict[str, str]:
     """song.ini changes that make a title readable in-game. Empty dict when nothing to do.
@@ -64,8 +73,11 @@ def display_fields(name: str, artist: str, official_name: str = "", official_art
                                            ("artist", artist, official_artist, ORIGINAL_ARTIST_KEY)):
         if not value or not needs_fix(value):
             continue
+        own = _latin_beside(value) if key == "artist" else ""
         if official and not needs_fix(official):
             shown = to_ascii(official)
+        elif own:
+            shown = own
         elif has_japanese(value):
             shown, auto = to_ascii(auto_romaji(value)), True
         else:

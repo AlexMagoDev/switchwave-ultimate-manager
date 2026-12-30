@@ -23,7 +23,7 @@ from .theme import color
 
 COLUMNS = ("", "", "Tipo", "Título", "Título original", "Artista", "Episódios", "Fonte", "Chart")
 CHART = len(COLUMNS) - 1  # what the chart search found for the row
-VERSIONS = [("Full e TV Size", "both"), ("Só Full (completa)", "full"),
+VERSIONS = [("Qualquer versão", "both"), ("Só Full (completa)", "full"),
             ("Só TV Size (curta)", "tv")]
 PLAY = 1  # column of the preview button
 _SEASON_ORDER = {"WINTER": 0, "SPRING": 1, "SUMMER": 2, "FALL": 3}
@@ -87,20 +87,19 @@ class AnimePage(QWidget):
         self.version = QComboBox()
         for label, code in VERSIONS:
             self.version.addItem(tr(label), code)
-        self.version.setToolTip(tr("TV Size é o corte de ~1:30 usado na abertura do anime. “Full e TV Size” aceita as duas\n"
-                                "sem perder nota; escolhendo só uma, a outra fica com nota menor."))
+        self.version.setToolTip(tr("TV Size é o corte de ~1:30 usado na abertura do anime. “Qualquer versão” aceita as duas (a completa primeiro);\n"
+                                "escolhendo só uma, só ela aparece."))
         self.mark_all = QPushButton(tr("Selecionar tudo"))
         self.mark_all.setObjectName("Ghost")
         self.items: list = []  # ImportItem per row, once the chart search ran
-        # the way most people go: mark songs, install them (Primary); the rest is quieter (the user's friend: "todos
-        # os botões têm a mesma cor, não sei qual apertar")
+        # the way most people go: mark songs, install them (Primary); the rest is quieter
         self.send_btn = QPushButton(tr("Baixar marcadas"))
         self.send_btn.setToolTip(tr("Baixa as marcadas que têm chart; as que não têm vão para o Gerar Chart (IA)"))
         self.send_btn.setObjectName("Primary")
         self.import_btn = QPushButton(tr("Enviar para Importar playlist"))
         self.import_btn.setToolTip(tr("Leva as músicas marcadas (ou todas, sem nenhuma marcada) para Importar playlist, "
                                    "sem instalar nada: lá você confere, escolhe e instala."))
-        self.ai_btn = QPushButton(tr("Gerar chart com IA"))  # for the marked songs no source has a chart of
+        self.ai_btn = QPushButton(tr("Gerar com IA"))  # for the marked songs no source has a chart of
         self.ai_btn.setObjectName("Ghost")
         self.ai_btn.setIcon(icon("sparkles", color(theme, "text"), 16))
         self.ai_btn.setToolTip(tr("Manda só as músicas marcadas para o Gerador de charts IA (use quando nenhuma fonte "
@@ -162,8 +161,9 @@ class AnimePage(QWidget):
         h.setSectionResizeMode(QHeaderView.Interactive)
         for col, w in enumerate((30, CELL_W, 70, 230, 170, 170, 90, 110, 130)):
             self.table.setColumnWidth(col, w)
-        from .widgets import fixed_lead
+        from .widgets import check_column, fixed_lead
 
+        check_column(self.table, 0, lambda: self.mark_all.click())
         fixed_lead(self.table, (0, 1))  # checkbox, cover and ▶: one block, never resized
         from .widgets import FitColumns
 
@@ -368,6 +368,7 @@ class AnimePage(QWidget):
         """Shows what the chart search found for this row (it: ImportItem, None = still searching)."""
         from ..importers.batch import IN_LIBRARY, INSTALLED
         from ..matching.finder import FOUND, REVIEW
+        from ..matching.rank import is_tv_size
 
         state = it.state if it else ""
         text, key = {IN_LIBRARY: ("Na biblioteca", "ok"), INSTALLED: ("Instalada", "ok"),
@@ -377,6 +378,11 @@ class AnimePage(QWidget):
 
         if state in (IN_LIBRARY, INSTALLED) and is_ai_folder(it.library_folder or it.installed_folder):
             text, key = "Gerada com IA", "info"  # in blue: the AI made this chart
+        elif state == FOUND and it.chosen and is_tv_size(it.chosen.name, it.chosen.album, it.chosen.description,
+                                                         it.chosen.length_ms):
+            text = "Encontrada (TV Size)"
+        elif it and state not in (FOUND, REVIEW, IN_LIBRARY, INSTALLED, "pendente") and getattr(it.find, "other_version", False):
+            text = "Só existe a completa" if it.query.only == "tv" else "Só existe a TV Size"
         cell = QTableWidgetItem(tr_live(text))
         cell.setForeground(QColor(color(self.theme, key)))
         self.table.blockSignals(True)
@@ -434,8 +440,21 @@ class AnimePage(QWidget):
             on = bool(key) and play_key(t.title or t.title_native, ", ".join(t.artists[:1])) == key
             mark_row(self.table, row, on, self.theme, PLAY)
 
+    @staticmethod
+    def only_short(it) -> bool:
+        """The only chart found is the TV cut, and the short one was not what was asked for."""
+        from ..matching.finder import FOUND
+        from ..matching.rank import is_tv_size
+
+        c = it.chosen if it and it.state == FOUND else None
+        return bool(c) and it.query.only != "tv" and is_tv_size(c.name, c.album, c.description, c.length_ms)
+
     def no_chart_themes(self) -> list[Theme]:
-        """The marked songs whose search ended with no chart (for "Gerar chart com IA")."""
+        """The marked songs with no chart (for "Gerar chart com IA")."""
+        return self._to_generate(False)
+
+    def _to_generate(self, short: bool) -> list[Theme]:
+        """short: the ones that only have the TV cut too (the whole song can be made)."""
         from ..matching.finder import MISSING
 
         if not self.current:
@@ -443,7 +462,7 @@ class AnimePage(QWidget):
         marked = {id(t) for t in self.checked_themes()}
         have = self.items if len(self.items) == len(self.current.themes) else []
         return [t for r, t in enumerate(self.current.themes) if id(t) in marked and have and have[r]
-                and have[r].state == MISSING]
+                and (have[r].state == MISSING or short and self.only_short(have[r]))]
 
     def checked_themes(self) -> list[Theme]:
         if not self.current:
@@ -516,14 +535,14 @@ class AnimePage(QWidget):
         if self.current is None:
             self.add_box.hide()
         k = len(self.checked_themes())
-        k = len(self.no_chart_themes())
-        self.ai_btn.setText(tr("Gerar chart com IA") + (f" ({k})" if k else ""))
+        k, ai = len(self.no_chart_themes()), len(self._to_generate(True))
+        self.ai_btn.setText(tr("Gerar com IA") + (f" ({ai})" if ai else ""))  # short: the four stay on one line
         # the marked songs with a chart (installed here) and those with none (sent to Gerar Chart): both count
         n = len(self.found_rows()) + k
         self.send_btn.setEnabled(not self.busy.startswith("Instalando") and bool(n))  # also while charts are found
         self.send_btn.setText(tr("Baixar marcadas") + (f" ({n})" if n else ""))
         self.import_btn.setEnabled(idle and has)
-        self.ai_btn.setEnabled(bool(k))
+        self.ai_btn.setEnabled(bool(ai))
         self.mark_all.setEnabled(idle and has)
         self.mark_all.setText(tr("Limpar seleção" if has and self._all_marked() else "Selecionar tudo"))
         self.add_btn.setEnabled(idle and self.current is not None and bool(self.add_title.text().strip()))

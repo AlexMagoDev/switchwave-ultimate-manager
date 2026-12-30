@@ -15,12 +15,13 @@ from PySide6.QtWidgets import (
     QPushButton, QSplitter, QTableWidget, QTableWidgetItem, QTextBrowser, QVBoxLayout, QWidget,
 )
 
-from ..matching.normalize import fold
+from ..matching.normalize import fold, found_in
 from .design import icon, tc
 from .theme import color
-from .widgets import ChipBar, FlowLayout, sortable
+from .widgets import ChipBar, FlowLayout, sortable, tick_item
 
-COLUMNS = ("Título", "Artista", "Chart", "Letra atual", "Situação")
+COLUMNS = ("Título", "Artista", "Chart", "Letra atual", "Situação", "")
+CHECK = 5  # the ticks: last in the data, shown first
 FILTERS = [("Sem letra", "none"), ("Com letra", "has"), ("Com erro", "error"), ("Todas", "all")]
 MODES = [("Romaji / pinyin (o que o jogo consegue mostrar)", "game"),
          ("Escrita original (kanji e kana aparecem como '?' no jogo)", "original")]
@@ -56,7 +57,7 @@ class LyricsPage(QWidget):
         self.filter = QComboBox()
         for label, code in FILTERS:
             self.filter.addItem(tr_live(label), code)
-        self.search = QLineEdit(placeholderText=tr("Buscar em todas: título ou artista…"))
+        self.search = QLineEdit(placeholderText=tr("Buscar em todas: título, artista ou anime…"))
         self.search.setClearButtonEnabled(True)
         self.search.setMinimumWidth(220)
         self.filter.currentIndexChanged.connect(self.fill)
@@ -132,7 +133,9 @@ class LyricsPage(QWidget):
         h.setSectionResizeMode(QHeaderView.Interactive)
         for col, w in enumerate((280, 180, 90, 120)):
             self.table.setColumnWidth(col, w)
-        from .widgets import FitColumns
+        from .widgets import FitColumns, check_column
+
+        check_column(self.table, CHECK, lambda: self.mark_all_btn.click())
 
         # Título, Artista and Situação share the width: no sideways bar on any screen (narrow: Chart hides first)
         self._fit = FitColumns(self.table, {0: 3, 1: 2, 4: 2}, minimum=80, drop=(2,))
@@ -195,13 +198,15 @@ class LyricsPage(QWidget):
             if not words and ((code == "none" and has) or (code == "has" and not has)  # a name typed: every song
                               or (code == "error" and s["folder"] not in failed)):
                 continue
-            hay = fold(" ".join((s["name"], s["artist"], s.get("original_name", ""), s.get("original_artist", ""))))
-            if all(w in hay for w in words):
+            hay = fold(" ".join((s["name"], s["artist"], s.get("original_name", ""), s.get("original_artist", ""),
+                                 s.get("_anime_search", ""))))
+            if not words or found_in(self.search.text(), hay):
                 keep.append(s)
         if words:  # the closest first: exactly as typed, then as a whole word, then starting with it
             from ..matching.normalize import closeness
 
-            keep.sort(key=lambda s: closeness(self.search.text(), (s["name"] or s["folder_name"], s["artist"])))
+            keep.sort(key=lambda s: closeness(self.search.text(), (s["name"] or s["folder_name"], s["artist"],
+                                                                     s.get("_anime_search", ""))))
         selected = {r["folder"] for r in self._highlighted()}
         self.rows = keep
         self._filling = True
@@ -214,11 +219,9 @@ class LyricsPage(QWidget):
                         {"mid": "notes.mid", "chart": "notes.chart"}.get(s.get("chart_type", ""), ""),
                         f"✓ {s['lyric_count']} sílabas" if s.get("lyric_count") else "—", msg or "Sem letra"
                         if not s.get("lyric_count") else msg]
+                self.table.setItem(row, CHECK, tick_item(s["folder"] in self.marked))
                 for col, v in enumerate(vals):
                     it = QTableWidgetItem(v)
-                    if col == 0:
-                        it.setFlags(it.flags() | Qt.ItemIsUserCheckable)
-                        it.setCheckState(Qt.Checked if s["folder"] in self.marked else Qt.Unchecked)
                     if col in (2, 3):
                         it.setTextAlignment(Qt.AlignLeft | Qt.AlignVCenter)
                     if col == 3 and s.get("lyric_count"):
@@ -242,7 +245,7 @@ class LyricsPage(QWidget):
     # ------------------------------------------------------------ marks
 
     def _item_changed(self, it) -> None:
-        if self._filling or it.column() != 0 or it.row() >= len(self.rows):
+        if self._filling or it.column() != CHECK or it.row() >= len(self.rows):
             return
         f = self.rows[it.row()]["folder"]
         (self.marked.add if it.checkState() == Qt.Checked else self.marked.discard)(f)

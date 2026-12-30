@@ -54,6 +54,7 @@ from ..providers.cache import WebCache
 from ..providers.chorus import ChorusEncore
 from ..providers.local import LocalLibrary
 from ..providers.musicbrainz import MusicBrainz
+from ..anime.naming import AnimeNamer
 from ..anime.sources import (AniList, AnimeThemes, AnisongDB, ChorusCharts, Jikan, Kitsu, Wikidata, find_themes,
                              parse_anisong, suggest_name, theme_query)
 from .anime_page import AnimePage
@@ -69,7 +70,7 @@ from ..media.encode import preset as vpipe_preset
 from ..media.video_search import download_video, find_videos
 from ..matching.identify import parse_track
 from ..matching.rank import detect_versions
-from .edit_dialogs import ConfirmDialog, EditMetadataDialog, TitleFixDialog
+from .edit_dialogs import AnimeLastView, ConfirmDialog, EditMetadataDialog, TitleFixDialog
 from .history_page import HistoryPage
 from .library_page import LibraryPage
 from .pages import DashboardPage, PlannedPage, SettingsPage
@@ -281,7 +282,10 @@ class _PanelRoom(QObject):
 
 
 class _Relay(QObject):
-    """Runs a callback on the interface thread, whatever thread asks for it."""
+    """Runs a callback on the interface thread, whatever thread asks for it.
+
+    A job's `step` is connected to wrap() with Qt.DirectConnection: several songs are worked on in threads of their own,
+    and without it their steps waited for the job's own thread, busy until the very end (nothing moved on screen)."""
     fire = Signal(object, object)
 
     def __init__(self):
@@ -345,6 +349,10 @@ def default_library() -> Path:
     return old if old.is_dir() and not new.is_dir() else new
 
 class MainWindow(QMainWindow):
+    import_anime = Signal(object)  # a song of the playlist whose anime was just recognised
+    anime_songs_ready = Signal()
+    card_anime = Signal(object, object, str)  # a card, the info it showed and the anime found
+    card_probed = Signal(str)  # the card's charts folder, or ""
     gpus_found = Signal(str, str)  # graphics card kind and name (background)
     preview_found = Signal(object, str)  # preview dict (or None), title — from a background thread
     tracks_found = Signal(str, object)  # "search"/"gen", Deezer tracks (songs with or without chart)
@@ -367,6 +375,7 @@ class MainWindow(QMainWindow):
 
     def _build(self, settings: Settings, providers=None) -> None:
         self.settings = settings
+        self._lib_seen = settings.library_path
         from ..i18n import set_language
 
         set_language(settings.language or "pt")  # before any screen is built: every text comes in this language
@@ -404,6 +413,7 @@ class MainWindow(QMainWindow):
         self.settings_page = SettingsPage(settings)
         self.history = HistoryPage(self.journal)
         self.webcache = WebCache(app_data_dir() / "webcache.sqlite3")
+        QTimer.singleShot(0, lambda: self.stack.currentChanged.connect(lambda _: self._fill_shelf()))
         self.chorus = ChorusEncore()
         self.lrclib = LrcLib(self.webcache)  # replaced by a fake in tests
         if providers is None:
@@ -435,6 +445,25 @@ class MainWindow(QMainWindow):
         self.animepage = AnimePage(settings.theme)
         self.anilist = AniList(self.webcache)  # tests replace these
         self.anisong = AnisongDB(self.webcache)
+        self.namer = AnimeNamer(self.webcache, anilist=self.anilist)
+        from ..anime.songs import AnimeSongs
+
+        self.namer.local = AnimeSongs(app_data_dir() / "anime_songs.json")
+        if "PYTEST_CURRENT_TEST" not in os.environ:
+            def warm(local=self.namer.local):  # read now, so that the library and a playlist do not wait for them later
+                from ..matching.japanese import auto_romaji
+
+                local.ready()
+                auto_romaji("あ")
+            threading.Thread(target=warm, daemon=True).start()
+        self.library.model.known = self.namer.known
+        self.library.model.other_names = self.namer.local.other_names
+        self.import_anime.connect(lambda it: self.importer.set_anime(it))
+        self.anime_songs_ready.connect(self._import_animes)
+        from .song_card import SongCard
+
+        SongCard.anime_of = self._card_anime
+        self.card_anime.connect(self._card_anime_found)
         self.anime_sources = [self.anisong, AnimeThemes(self.webcache), Jikan(self.webcache), Wikidata(self.webcache),
                               ChorusCharts(self.chorus)]
         self._job_thread: QThread | None = None
@@ -530,6 +559,7 @@ class MainWindow(QMainWindow):
         self.card_art = UrlImages(0, keep=12)  # originals (memory only, the last 12): the card rounds them itself and the big cover needs every pixel
         self.song_panel.card.artist_clicked.connect(self.artist_charts)
         self.song_panel.card.album_clicked.connect(self.album_songs)
+        self.song_panel.card.anime_clicked.connect(self.anime_of_song)
         self.song_panel.closed.connect(self._restore_side)
         self._hidden_side = None
         body = QHBoxLayout()
@@ -569,7 +599,8 @@ class MainWindow(QMainWindow):
         self.home.update_requested.connect(self.update_tools)
         if not self.quiet:
             QTimer.singleShot(4000, self.check_tool_updates)  # start where typing is useful (the placeholder stays visible)
-            QTimer.singleShot(5000, lambda: self.quiet or self.genre_covers.start(self.search.provider("chorus")))
+            QTimer.singleShot(0, lambda: self.quiet or "PYTEST_CURRENT_TEST" in os.environ
+                              or self.genre_covers.start(self.search.provider("chorus")))
         self.home.quick.connect(self.open_quick)
         self.home.open_library.connect(lambda: self.go(self.library))
         self.home.song_clicked.connect(self.open_song)
@@ -578,6 +609,7 @@ class MainWindow(QMainWindow):
         for genre, b in self.home.genre_buttons + self.search.genre_buttons:
             self.genre_covers.add(genre, b)
         self.home.choose_library.connect(self.choose_library)
+        self.home.card_button.connect(self._card_button)
         self.home.scan_requested.connect(lambda: self.start_scan(loud=True))
         self.library.scan_requested.connect(lambda: self.start_scan(loud=True))
         self.home.setup.game_chosen.connect(self.set_game)
@@ -599,6 +631,7 @@ class MainWindow(QMainWindow):
         self._app_update_ready = None  # the new version's folder, waiting for a restart (or for the closing)
         self.library.edit_requested.connect(self.edit_song)
         self.library.titlefix_requested.connect(self.fix_titles)
+        self.library.animelast_requested.connect(self.anime_last)
         self.library.lyrics_requested.connect(self.library_lyrics)
         self.library.cancel_btn.clicked.connect(self.cancel_job)
         self.history.restored.connect(self.start_scan)
@@ -639,6 +672,8 @@ class MainWindow(QMainWindow):
         self.search.cancel_requested.connect(self.cancel_install)
         self.search.package_btn.clicked.connect(lambda: self.install_local_package())
         self.importer.read_btn.clicked.connect(self.import_spotify)
+        self.importer.anime_requested.connect(self.anime_of_song)
+        self.importer.list_set.connect(self._import_animes)
         self.importer.link.returnPressed.connect(self.import_spotify)
         self.importer.file_btn.clicked.connect(self.import_file)
         self.importer.find_btn.clicked.connect(self.import_find)
@@ -695,6 +730,7 @@ class MainWindow(QMainWindow):
             lambda: self.run_lyrics(self.lyricspage.missing(), self.lyricspage))
         self.lyricspage.cancel_btn.clicked.connect(self.cancel_job)
         self.animepage.search_btn.clicked.connect(self.anime_search)
+        self.animepage.version.currentIndexChanged.connect(lambda _: self.anime_version())
         self.animepage.query.returnPressed.connect(self.anime_search)
         self.animepage.anime_list.currentRowChanged.connect(lambda _: self.anime_load())
         self.animepage.send_btn.clicked.connect(self.anime_send)
@@ -735,6 +771,7 @@ class MainWindow(QMainWindow):
         self.library.bulk_open.connect(self.bulk_open)
         self.library.delete_requested.connect(self.delete_chart)
         self.library.card.album_clicked.connect(self.album_songs)
+        self.library.card.anime_clicked.connect(self.anime_of_song)
         self.library.fill_requested.connect(self.gen_fill)
         self.library.regen_requested.connect(self.regen_ai)
         self.library.info_requested.connect(self.show_library_info)
@@ -814,18 +851,130 @@ class MainWindow(QMainWindow):
         if dlg.exec():
             self.confirm_and_apply(dlg.plans(), f"Títulos legíveis no jogo ({len(dlg.rows)} músicas)")
 
+    def anime_last(self, songs: list[dict]) -> None:
+        """Opens inside the library, in place of the list; it is one more step for the arrow Voltar."""
+        lib = self.library
+        view = AnimeLastView(songs, self.settings.simulation, self.settings.theme, bool(self._card), self.namer,
+                             getattr(self, "playing_key", ""))
+        view.name_found.connect(self.library.model.learn)
+        view.names_requested.connect(self._anime_names)
+        view.play_requested.connect(self.play_from_library)
+        view.apply_requested.connect(self._anime_apply)
+        view.closed.connect(self._anime_close)
+        lib.show_anime(view)
+        if hasattr(self, "_nav") and not self._walking:
+            self._nav_push((self.stack.indexOf(lib), ("anime",)))
+
+    def _anime_apply(self) -> None:
+        plans = self.library.anime_view.plans()  # the screen itself is the preview
+        text = plans and self.library.anime_view.changed()[0][1]
+        self.library.anime_view.on.clear()  # done: the screen comes back with the new labels and nothing ticked
+        self.apply(plans, f"Animes na lista do jogo ({len(plans)} charts)",
+                         tr("As escolhidas voltaram para o meio das outras.")
+                         if self._card and not text else
+                         tr("Pronto: o cartão SD já está atualizado, não precisa copiar nada. No Windows, use “Ejetar” antes "
+                            "de tirar o cartão. No jogo do Switch, aperte ZR até aparecer “por ARTISTA”.") if self._card else
+                         tr("Falta levar para o Switch: copie as pastas dos animes escolhidos para o cartão SD, no mesmo "
+                            "lugar, e aceite substituir (nada fica duplicado). No jogo do Switch, aperte ZR até aparecer “por "
+                            "ARTISTA”."))
+        if self.library.anime_view is not None and self._thread is None:  # nothing was written: the ticks go all the same
+            self.library.anime_view._fill()
+
+    def _anime_names(self) -> None:
+        """The anime's name after the titles, or out of them; the order of the game's list stays."""
+        plans, out = self.library.anime_view.name_plans(), self.library.anime_view.renamed()[1]
+        self.library.anime_view.on.clear()  # done: the screen comes back with the new labels and nothing ticked
+        self.apply(plans, f"Nome do anime no título ({len(plans)} charts)",
+                   tr("Pronto: o nome do anime saiu do título.") if out else
+                   tr("Pronto: no jogo do Switch, o nome do anime aparece ao lado do título."))
+        if self.library.anime_view is not None and self._thread is None:
+            self.library.anime_view._fill()
+
+    def _card_anime(self, card, info: dict) -> str:
+        """The anime of the song in any card: known already, or looked for in the background when the song may be
+        anime (a chart of another genre is not asked about) and shown as soon as it comes."""
+        from ..library.anime import looks_anime
+
+        s, model = info.get("song"), self.library.model
+        title, artist = info.get("name", ""), info.get("artist", "")
+        if s:
+            name = model.names.get(s.get("folder"))
+            if name is not None or s.get("folder") not in model.anime:
+                return name or ""
+            album = s.get("album", "")
+        else:
+            album, genre = info.get("album_name") or "", info.get("genre") or ""
+            if genre and not looks_anime({"name": title, "artist": artist, "album": album, "genre": genre}):
+                return ""
+            name = self.namer.known(title, artist, album)
+            if name is not None:
+                return name
+        if title and artist and not self.quiet and "PYTEST_CURRENT_TEST" not in os.environ:
+            def look():
+                try:
+                    self.card_anime.emit(card, info, self.namer.find(title, artist, album, 2))
+                except Exception:  # noqa: BLE001 - offline, or the window closed: the card stays without it
+                    pass
+            threading.Thread(target=look, daemon=True).start()
+        return ""
+
+    def _card_anime_found(self, card, info: dict, name: str) -> None:
+        folder = (info.get("song") or {}).get("folder")
+        if folder:
+            self.library.model.learn(folder, name)
+        try:
+            if name and card.info is info:  # still the same song
+                card.set_anime(name)
+        except RuntimeError:
+            pass
+
+    def _anime_close(self) -> None:
+        if self._nav[self._nav_i][1] == ("anime",) and self._nav_i > 0:
+            self._walk(-1)
+        self.library.close_anime()
+
     def confirm_and_apply(self, plans, description: str) -> None:
         if ConfirmDialog(self, tr("Prévia das alterações"), plans, self.settings.simulation).exec():
             self.apply(plans, description)
 
-    def apply(self, plans, description: str):
+    def _veiled(self, count: int, work):
+        """Many files (a card is slow): done off the window's thread, under "Gravando…", so nothing freezes."""
+        if self.quiet or count < 4:
+            return work()
+        from PySide6.QtCore import QEventLoop
+
+        from .cover_view import BusyVeil
+
+        out: dict = {}
+
+        def run():
+            try:
+                out["rep"] = work()
+            except BaseException as e:  # noqa: BLE001 - raised again in the window's thread
+                out["error"] = e
+
+        veil = BusyVeil(self, tr("Gravando…"))
+        t = threading.Thread(target=run)
+        t.start()
+        while t.is_alive():
+            QApplication.processEvents(QEventLoop.ExcludeUserInputEvents, 30)
+            t.join(0.01)
+        veil.close()
+        if "error" in out:
+            raise out["error"]
+        return out["rep"]
+
+    def apply(self, plans, description: str, next_step: str = ""):
         """Write the approved plans (or simulate), report, then refresh the catalog."""
-        rep = apply_plans(self.journal, self.root, plans, description, simulate=self.settings.simulation)
+        rep = self._veiled(len(plans), lambda root=self.root: apply_plans(
+            self.journal, root, plans, description, simulate=self.settings.simulation))
         lines = [f"{'Simuladas' if rep.simulated else 'Aplicadas'}: {len(rep.applied)}"]
         if rep.failed:
             lines += ["", "Falharam (arquivo original intacto):"] + rep.failed[:20]
         if rep.skipped:
             lines += ["", "Ignoradas:"] + rep.skipped[:20]
+        if next_step and rep.applied and not rep.simulated:
+            lines += ["", next_step]
         box = QMessageBox.warning if rep.failed else QMessageBox.information
         if not self.quiet:
             box(self, "Resultado", "\n".join(lines))
@@ -856,6 +1005,9 @@ class MainWindow(QMainWindow):
         self._search_thread = QThread(self)
         mb = MusicBrainz(self.webcache) if self.settings.use_musicbrainz else None
         self._search_worker = SearchWorker(providers, text, mb, page)
+        early = getattr(self, "_early_tracks", None)
+        if page == 1 and early and early[0] == text:
+            self._search_worker.tracks = early[1]
         self._search_worker.moveToThread(self._search_thread)
         self._search_thread.started.connect(self._search_worker.run)
         self._search_worker.response.connect(self.search.provider_answered)
@@ -1619,9 +1771,9 @@ class MainWindow(QMainWindow):
         self._job.moveToThread(self._job_thread)
         self._job_thread.started.connect(self._job.run)
         self._job_stage = ""
-        self._job.step.connect(self.relay.wrap(self._remember_stage))  # the Central de Tarefas shows what it does now
+        self._job.step.connect(self.relay.wrap(self._remember_stage), Qt.DirectConnection)  # the Central de Tarefas shows what it does now
         if on_step:
-            self._job.step.connect(self.relay.wrap(on_step))
+            self._job.step.connect(self.relay.wrap(on_step), Qt.DirectConnection)
         self._job.done.connect(self.relay.wrap(lambda result: (self._job_history(result), self._stop_job(),
                                                                self._end_sound(), on_done(result))))
         self._job.failed.connect(self.relay.wrap(self._job_failed))
@@ -1636,6 +1788,7 @@ class MainWindow(QMainWindow):
         else:
             task_sound(self, "start")  # two soft notes going up: it began (once, when several start together)
         self._job_started = time.monotonic()
+        QTimer.singleShot(0, self._tick_tasks)  # the bar's time counts from now, not from the next look at the tasks
         return True
 
     def _remember_stage(self, item) -> None:
@@ -1652,7 +1805,7 @@ class MainWindow(QMainWindow):
         job.moveToThread(thread)
         thread.started.connect(job.run)
         if on_step:
-            job.step.connect(self.relay.wrap(on_step))
+            job.step.connect(self.relay.wrap(on_step), Qt.DirectConnection)
 
         def finish(result=None, error: str = "") -> None:
             thread.quit()
@@ -1830,7 +1983,60 @@ class MainWindow(QMainWindow):
 
     def finder(self) -> ChartFinder:
         mb = MusicBrainz(self.webcache) if self.settings.use_musicbrainz else None
-        return ChartFinder(self.chart_sources, mb, self.webcache)
+        finder = ChartFinder(self.chart_sources, mb, self.webcache)
+        if "PYTEST_CURRENT_TEST" not in os.environ:  # (the tests never ask the internet)
+            finder.anime = self.namer.names_for
+            finder.shelf = self.anime_shelf()
+            finder.anime_here = self.namer.local.ready
+        return finder
+
+    def anime_shelf(self):
+        """The Japanese charts kept on this PC (providers.shelf); None without Chorus Encore among the sources."""
+        if not hasattr(self, "_shelf"):
+            from ..core.config import app_data_dir
+            from ..providers.shelf import AnimeShelf
+
+            source = next((p for p in self.chart_sources if hasattr(p, "advanced")), None)
+            self._shelf = AnimeShelf(app_data_dir() / "charts_japan.json", source) if source else None
+        return self._shelf
+
+    def _fill_shelf(self) -> None:
+        """Importar, Modo Anime or Biblioteca opened: the lists kept on this PC (the songs of the anime; the Japanese
+        charts) are brought or renewed in the background, giving way to any search."""
+        page = self.stack.currentWidget()
+        if page not in (self.importer, self.animepage, self.library) or self.quiet or "PYTEST_CURRENT_TEST" in os.environ:
+            return
+        self.namer.local.refresh(self.anime_songs_ready.emit)
+        if page is not self.library and self.anime_shelf():
+            self.anime_shelf().refresh(lambda: bool(self._job_thread))
+
+    def _import_animes(self) -> None:
+        """Which songs of the playlist are from an anime, with a chart or without: in the background, from the list
+        kept on this PC (nothing is asked to any site)."""
+        import copy
+
+        from ..matching.japanese import has_japanese
+
+        items = self.importer.items
+        if not items or not self.namer.local.ready():
+            return
+
+        def look():
+            # the ones in our letters first: the first Japanese one may wait for its dictionary to load
+            for it in sorted(items, key=lambda x: has_japanese(" ".join((x.query.title, *x.query.artists)))):
+                if not any(x is it for x in self.importer.items):
+                    return  # another playlist (the same songs may be in a new list: ordered again, resumed)
+                if it.query.official.get("anime_name"):
+                    continue
+                q = copy.deepcopy(it.query)  # (the search may be using the song's own names now)
+                self.namer.names_for(q)
+                if q.official.get("anime_name"):
+                    it.query.official["anime_name"] = q.official["anime_name"]
+                    try:
+                        self.import_anime.emit(it)
+                    except RuntimeError:
+                        return  # the window closed
+        threading.Thread(target=look, daemon=True).start()
 
     def _library_cover(self, folder_name: str) -> str:
         """The cover file of a library song (by folder name), or "" when it has none."""
@@ -2089,6 +2295,7 @@ class MainWindow(QMainWindow):
         self.toolspage.set_status(status)
         self.home.setup.setVisible(not self.settings.setup_done)
         self.home.setup.show_state(self.settings.game, self.root, status, self.settings.language)
+        self._show_card()
 
     def check_tool_updates(self) -> None:
         """Once per start, in the background; offline it says nothing."""
@@ -2111,8 +2318,8 @@ class MainWindow(QMainWindow):
         """An error that comes from one of the extra programs: its newest official version is installed and the
         task runs once more (an old yt-dlp is the usual cause when YouTube changes). True when it does so."""
         low = (msg or "").lower()
-        keys = [k for k, words in self.TOOL_HINTS.items() if any(w in low for w in words)
-                and (tools.tools_dir() / k).is_dir()]
+        # (also the copies that came inside the zip: the newer one is installed beside them and is used first)
+        keys = [k for k, words in self.TOOL_HINTS.items() if any(w in low for w in words)]
         if not keys or not spec or self.quiet or getattr(self, "_retried", None) == spec[0]:
             return False
         self._retried = spec[0]
@@ -2272,7 +2479,13 @@ class MainWindow(QMainWindow):
                 text += "\n\nFalta espaço no disco: o gerador precisa de cerca de 5,5 GB livres (3 GB na " \
                         "instalação e mais 2,5 GB no primeiro uso)."
             self.toolspage.status.setText(text)
-            if not ok and not self.quiet:  # never "done" when it did not reach the end: the error and a retry
+            if not ok and update:  # the copy that was there goes on working: no window, and what waits for it goes on
+                self.tasks.add_history(f"Atualizando {info.name}", False, str(res))
+                if then:
+                    then()
+            elif not ok and "cancelad" in low:  # the user's own click
+                self.toast.show_message(tr('{0}: cancelado.').format(info.name))
+            elif not ok and not self.quiet:  # never "done" when it did not reach the end: the error and a retry
                 if self._retry_box("Programas extras", text):
                     QTimer.singleShot(0, lambda: self.install_tool(key, then, confirmed=True, update=update))
             elif ok and then:
@@ -2462,16 +2675,13 @@ class MainWindow(QMainWindow):
         artist are sent; a result counts only when its title is the same song). No length found: no column."""
         from concurrent.futures import ThreadPoolExecutor
 
-        from ..matching.normalize import match_key
-        from ..providers.preview import search_tracks
+        from ..providers.preview import song_facts
 
         def one(t):
             if t.get("cover") and t.get("seconds"):
                 return t
             try:
-                for r in search_tracks(f"{t['title']} {t['artist']}", limit=5):
-                    if match_key(r["title"]) == match_key(t["title"]):
-                        return r
+                return song_facts(t["title"], t["artist"])
             except Exception:  # offline or refused: the row just stays as it is
                 pass
             return None
@@ -2506,14 +2716,22 @@ class MainWindow(QMainWindow):
 
     def send_to_generator(self, songs: list, go: bool = True) -> None:
         """Songs without chart (Importar playlist / Modo Anime) wait in the generator's list."""
+        from .song_cell import is_stand_in
+
         if songs:  # they show in the generator's one list, newest on top and the first one chosen
             covers = {it.query.title: it.query.art_url for it in list(self.importer.items) + list(self.animepage.items)
                       if it and getattr(it.query, "art_url", "")}
-            for t in (self.animepage.current.themes if self.animepage.current else []):  # covers found later
-                covers[t.title or t.title_native] = covers.get(t.title or t.title_native) or self.animepage.cover_of(t)
+            for t in (self.animepage.current.themes if self.animepage.current else []):
+                shown = self.animepage.cover_of(t)  # the one on screen now: the real cover comes after the search began
+                if shown and not is_stand_in(shown):
+                    covers[t.title or t.title_native] = shown
+            covers = {k: u for k, u in covers.items() if not is_stand_in(u)}  # a drawn one is no cover: it is looked for
             secs = {it.query.title: it.query.duration_ms // 1000 for it in list(self.importer.items)
                     if it and it.query.duration_ms}
-            new = [{"title": t, "artist": a, "cover": covers.get(t, ""), "seconds": secs.get(t, 0)} for t, a in songs]
+            shows = {it.query.title: it.query.official["anime_name"] for it in list(self.importer.items) + list(self.animepage.items)
+                     if it and it.query.official.get("anime_name")}
+            new = [{"title": t, "artist": a, "cover": covers.get(t, ""), "seconds": secs.get(t, 0), "anime": shows.get(t, "")}
+                   for t, a in songs]
             keys = {(t["title"], t["artist"]) for t in new}
             self.genpage.tracks.set_tracks(new + [t for t in self.genpage.tracks.tracks
                                                   if (t["title"], t["artist"]) not in keys])
@@ -2535,20 +2753,18 @@ class MainWindow(QMainWindow):
             return
 
         def work(job):
-            from ..matching.normalize import match_key
-            from ..providers.preview import search_tracks
+            from ..providers.preview import song_facts
 
             out = {}
             for t in todo:
                 if job.cancelled():
                     break
                 try:
-                    found = search_tracks(f"{t['artist']} {t['title']}", limit=5)
+                    facts = song_facts(t["title"], t["artist"])
                 except Exception:  # noqa: BLE001 - that one stays without
                     continue
-                same = [x for x in found if match_key(x["title"]) == match_key(t["title"])] or found[:1]
-                if same:
-                    out[(t["title"], t["artist"])] = same[0]
+                if facts:
+                    out[(t["title"], t["artist"])] = facts
             return out
 
         def done(out):
@@ -2564,7 +2780,7 @@ class MainWindow(QMainWindow):
                 self.genpage.tracks.set_tracks(self.genpage.tracks.tracks)
                 for r, t in enumerate(self.genpage.tracks.tracks):
                     if (t["title"], t["artist"]) in marked:
-                        self.genpage.tracks.table.item(r, 1).setCheckState(Qt.Checked)
+                        self.genpage.tracks.table.item(r, self.genpage.tracks.CHECK).setCheckState(Qt.Checked)
                 if self.genpage.cg_orig[0]:
                     t = next((x for x in self.genpage.tracks.tracks
                               if (x["title"], x["artist"]) == self.genpage.cg_orig), {})
@@ -2624,6 +2840,8 @@ class MainWindow(QMainWindow):
         parts = self.genpage.cg_parts.isChecked()
         part_notes: list[str] = []
         temp = self.settings.temp_path if self.settings.temp_path and Path(self.settings.temp_path).is_dir() else None
+        anime = next((t.get("anime", "") for t in self.genpage.tracks.tracks
+                      if (t["title"], t["artist"]) in ((name, artist), tuple(source))), "")
         cover = self.genpage.cg_cover  # the one shown when the song was chosen ("" → looked up by name)
         out_root = self.genpage.out_dir if self.genpage.out_dir and Path(self.genpage.out_dir).is_dir() else root
         mine = {self._song_key(artist, name), self._song_key(source[1], source[0]) if source[0] else ""}
@@ -2632,10 +2850,14 @@ class MainWindow(QMainWindow):
         if into:
             out_root = root  # the old folder is in the library
 
+        from ..generate.chartgen import game_name
+
         def work(job):
             out = tempfile.mkdtemp(prefix="shum-chartgen-", dir=temp)
             try:
-                song = run_chartgen(cg, audio, out, name, artist, cpu_only=cpu, economy=economy, fast=fast,
+                # saved in letters the game can draw (the real names stay in song.ini, `source`)
+                name_, artist_ = game_name(name), game_name(artist, MusicBrainz(self.webcache).artist_aliases)
+                song = run_chartgen(cg, audio, out, name_, artist_, cpu_only=cpu, economy=economy, fast=fast,
                                     cancel=job.cancelled, stage=lambda k: job.step.emit(("cg", k)))
                 # new folders end in "IA Chartgen" (chartgen's own "[chartgen]" suffix is swapped); folders that
                 # already exist are never renamed (the game's scores depend on the name)
@@ -2645,11 +2867,19 @@ class MainWindow(QMainWindow):
                 if parts:  # bass and keys: more chartgen runs on the separated instruments
                     from ..generate.extra_parts import add_parts
 
-                    part_notes.extend(add_parts(cg, song, name, artist, run_chartgen, cpu_only=cpu, economy=economy,
+                    part_notes.extend(add_parts(cg, song, name_, artist_, run_chartgen, cpu_only=cpu, economy=economy,
                                                 cancel=job.cancelled, temp=temp))
                     mark = "".join(f";{p}:EMHX" for p, word in (("Bass", "baixo"), ("Keys", "teclado"))
                                    if any(re.match(re.escape(tr(word)) + r": \d+ ", n) for n in part_notes))
-                return install_generated(journal, out_root, song, label, known, simulate, mark, source, into)
+                from ..providers.preview import find_genre
+
+                real = (source[0] or name, source[1] if source[0] else artist)
+                try:
+                    show = anime or self.namer.find(*real)
+                except Exception:  # noqa: BLE001 - only a detail of the card
+                    show = ""
+                return install_generated(journal, out_root, song, label, known, simulate, mark, source, into,
+                                         find_genre(*real), show)
             finally:
                 shutil.rmtree(out, ignore_errors=True)
 
@@ -2714,7 +2944,7 @@ class MainWindow(QMainWindow):
             base = 130 if gpu else 1200 * min(2.0, max(0.5, 8 / (os.cpu_count() or 8)))
             total = (base * (0.6 if fast else 1) * max(0.6, min(2.0, secs / 210)) * (2.5 if parts else 1)
                      + (25 if youtube else 0)) * 1.2
-        self._gen_eta = (time.monotonic(), total)
+        self._gen_eta, self._gen_said, self._gen_parts = (time.monotonic(), total), None, bool(parts)
         self._gen_stage = (0, time.monotonic())
         self._job_note = ""
         self.start_job("Gerando a chart com o chartgen…", work, 0, step, done, self.genpage)
@@ -2723,26 +2953,27 @@ class MainWindow(QMainWindow):
     GEN_STEPS = {0: 0.0, 1: 0.02, 2: 0.10, 3: 0.11, 4: 0.92, 5: 0.93, 6: 0.98}
 
     def _gen_left(self) -> str:
+        """The time left of the whole generation, every step of it together: one countdown that never goes up and never
+        jumps (a sooner end makes it run faster, a later one slower)."""
         eta = getattr(self, "_gen_eta", None)
         if not eta:
             return ""
         t0, total = eta
         now = time.monotonic()
-        k, _at = getattr(self, "_gen_stage", (0, t0))
-        frac = self.GEN_STEPS.get(k, 0.0)
         spent = now - t0
-        if frac >= 0.9 and spent > 5:  # the long step is over: the real pace may only bring the end nearer
+        frac = self.GEN_STEPS.get(getattr(self, "_gen_stage", (0, t0))[0], 0.0)
+        if frac >= 0.9 and spent > 5 and not self._gen_parts:  # the long step is over: the real pace brings the end nearer
+            # (with bass and keys the same steps run again for each of them: nothing is near the end yet)
             total = min(total, spent / frac * 1.05)
-            self._gen_eta = (t0, total)
-        left = total - spent  # a countdown: 10 min, 8, 5… (always down)
-        if frac >= 0.9 and left < 20:  # the last steps: "almost done", never back up to a minute (the pace rule
-            return tr("Etapa {0} de 6 · quase pronto").format(max(1, k))  # above and the one below took turns: 1 min, 20 s, 1 min…)
-        if left < 20:  # slower than worked out: no new number that climbs (3 min → 9 min); the next run learns
-            return tr("Etapa {0} de 6").format(max(1, k)) + " · " + tr("mais um pouco (mais lento que o previsto)")
+        want = max(0.0, total - spent)
+        said, seen = getattr(self, "_gen_said", None) or (want, now)
+        step = now - seen
+        left = max(want, said - step * 4) if want < said else said - step * max(0.15, said / want if want else 1.0)
+        self._gen_said = (max(0.0, left), now)
+        if left < 5:
+            return tr("Tempo estimado: {0}").format(tr("terminando…"))
         m, sec = divmod(int(left), 60)
-        when = f"{m} min {sec:02d} s" if m else f"{sec} s"
-        return tr("Etapa {0} de 6").format(max(1, k)) + " · " + tr("Tempo estimado: {0}").format(
-            tr("faltam {0}").format(when))  # each piece translated here: the whole line has no key of its own
+        return tr("Tempo estimado: {0}").format(tr("faltam {0}").format(f"{m} min {sec:02d} s" if m else f"{sec} s"))
 
     def pick_youtube_audio(self, name: str, artist: str, cands: list, sure: bool, box=None, step: str = "",
                            last: bool = True):
@@ -2933,15 +3164,18 @@ class MainWindow(QMainWindow):
         finder = self.finder() if check_human else None
 
         def work(job):
-            from ..matching.normalize import match_key
             from ..media.video_search import find_audio
+            from ..providers.preview import song_facts
 
             if finder is not None:
                 job.step.emit(("stage", f"Procurando chart feita por pessoas para {name}…"))
                 try:
                     from ..matching.finder import FOUND, REVIEW
 
-                    res = finder.find(parse_track(name, [artist] if artist else []), job.cancelled)
+                    q = parse_track(name, [artist] if artist else [])
+                    if "TV Size" not in q.versions and not 0 < secs <= 125:
+                        q.only = "full"  # a chart of the TV cut is not the song that is about to be made
+                    res = finder.find(q, job.cancelled)
                     human = [r for r in res.candidates if "chartgen" not in (r.charter or "").lower()]
                     if res.status == FOUND and human:
                         return "human", human[0]
@@ -2949,17 +3183,14 @@ class MainWindow(QMainWindow):
                     pass
                 job.step.emit(("stage", f"Procurando o áudio de {name} no YouTube…"))
 
-            seconds = secs
-            if not seconds:  # the length (metadata only) tells the full song from cuts and other versions
-                try:
-                    for t in search_tracks(f"{artist} {name}", 5):
-                        if match_key(t["title"]) == match_key(name) and (not artist or match_key(artist) in
-                                                                          match_key(t["artist"])):
-                            seconds = t["seconds"]
-                            break
-                except (HttpError, OSError):
-                    pass
-            cands = find_audio(name, artist, seconds)
+            seconds, facts = secs, None
+            try:  # the length (metadata only) tells the full song from cuts and other versions
+                facts = song_facts(name, artist)
+                seconds = seconds or (facts or {}).get("seconds", 0)
+            except (HttpError, OSError):
+                pass
+            also = (facts or {}).get("title", "")
+            cands = find_audio(name, artist, seconds, also=also)
             if cands:  # the search can list a video YouTube no longer plays: the next good one then
                 from ..media.video_search import playable
 
@@ -2969,7 +3200,7 @@ class MainWindow(QMainWindow):
                 return cands[4:], seconds, False  # none of the best plays now: the user listens and picks
             from ..media.video_search import similar_audio
 
-            return similar_audio(name, artist, seconds), seconds, False  # the user listens and picks
+            return similar_audio(name, artist, seconds, also=also), seconds, False  # the user listens and picks
 
         def done(res):
             chain = getattr(self, "_gen_chain", False)
@@ -3166,6 +3397,7 @@ class MainWindow(QMainWindow):
 
         def work(job):
             from ..media.video_search import find_audio, similar_audio
+            from ..providers.preview import song_facts
 
             out = []
             for k, (name, artist) in enumerate(songs):
@@ -3179,10 +3411,12 @@ class MainWindow(QMainWindow):
                     continue
                 secs = known.get((name, artist), 0)
                 try:
-                    cands = find_audio(name, artist, secs)
+                    facts = song_facts(name, artist) or {}
+                    secs, also = secs or facts.get("seconds", 0), facts.get("title", "")
+                    cands = find_audio(name, artist, secs, also=also)
                     sure = bool(cands) and bool(secs)
                     if not cands:
-                        cands = similar_audio(name, artist, secs)
+                        cands = similar_audio(name, artist, secs, also=also)
                         # the first of the similar ones is plainly it (95 %+, well ahead of the second, the same
                         # length when the length is known): no question, like an official upload
                         if cands:
@@ -3350,17 +3584,21 @@ class MainWindow(QMainWindow):
             self._cancel_page(self.animepage)
             QTimer.singleShot(150, self.anime_search)
             return
+        want = getattr(self, "_anime_want", None)
+        if want and want[0].strip() != text:  # another search was made meanwhile
+            want = self._anime_want = None
         client = self.anilist
         songdb = self.anisong if self.anisong in self.anime_sources else None
 
         def done(res):
-            animes, counts, guess = res
+            animes, counts, guess, at = res
             lst = self.animepage.anime_list
             lst.blockSignals(True)  # (filling the list must not open seasons one by one)
             self.animepage.set_animes(animes, counts=counts)
             self.animepage.set_suggestion(guess)
             if animes:
-                lst.setCurrentRow(0)  # always the first of the list
+                # the first of the list, or the season with the song that was clicked
+                lst.setCurrentRow(next((i for i, a in enumerate(self.animepage.animes) if a.id == at), 0))
             lst.blockSignals(False)
             if animes:
                 self.anime_load()
@@ -3384,13 +3622,27 @@ class MainWindow(QMainWindow):
                     rows = rows.result() if rows else None
                 except (HttpError, OSError):
                     rows = None
+            if not animes and (name := self.namer.local.match_name(text)):  # typed without its apostrophes and accents
+                try:
+                    animes = client.search(name)
+                    rows = songdb.rows(name) if songdb and animes else rows
+                except (HttpError, OSError):
+                    pass
             if not animes:  # misspelt name: offer the closest one ("você quis dizer…?")
-                return animes, None, suggest_name(client, text)
+                return animes, None, suggest_name(client, text), None
             if rows is None:
-                return animes, None, ""
+                return animes, None, "", None
             counts = {a.id: len({(t.kind, t.sequence, t.key()) for t in
                                  (parse_anisong(r) for r in AnisongDB.of(rows, a)) if t}) for a in animes}
-            return animes, counts, ""
+            at = None
+            if want:
+                from ..anime.naming import find_song
+                from .anime_page import chronological
+
+                songs = [(t, a.id) for a in chronological(animes) for r in AnisongDB.of(rows, a) if (t := parse_anisong(r))]
+                i = find_song([t for t, _ in songs], *want[1:])
+                at = songs[i][1] if i is not None else None
+            return animes, counts, "", at
 
         self.start_job("Procurando o anime…", work, 0, None, done, self.animepage)
 
@@ -3410,6 +3662,7 @@ class MainWindow(QMainWindow):
         if anime.id in seen:  # opened before: its songs (and charts, covers) come back at once, no new search
             seen[anime.id] = seen.pop(anime.id)  # (the newest last: the oldest leave first)
             self.animepage.set_themes(seen[anime.id])
+            self._anime_song_row()
             self.anime_find_charts()  # only what was left unsearched (a search stopped half way) is searched
             return
 
@@ -3426,17 +3679,49 @@ class MainWindow(QMainWindow):
 
                 keep_newest(seen, 40)  # the last 40 seasons/films opened stay (the older ones are searched again)
             self.animepage.set_themes(tl)
+            self._anime_song_row()
             self.anime_find_charts()  # clicking a season or film searches its charts at once
 
         self.start_job(f"Procurando as músicas de {anime.title}…", work, 0, None, done, self.animepage)
 
+    def _anime_song_row(self) -> None:
+        """The song whose anime was clicked in a card: selected in the season just opened."""
+        want, self._anime_want = getattr(self, "_anime_want", None), None
+        tl = self.animepage.current
+        if not want or not tl:
+            return
+        from PySide6.QtWidgets import QAbstractItemView
+
+        from ..anime.naming import find_song
+
+        row = find_song(tl.themes, *want[1:])
+        if row is not None:
+            self.animepage.table.selectRow(row)
+            self.animepage.table.scrollToItem(self.animepage.table.item(row, 0), QAbstractItemView.ScrollHint.PositionAtCenter)
+
     def _anime_items(self, themes) -> list:
+        from .song_cell import is_stand_in
+
         tl = self.animepage.current
         tv, both = self.animepage.tv_size(), self.animepage.any_version()
         items = [ImportItem(theme_query(t, tl.anime, tv, both)) for t in themes]
         for it, t in zip(items, themes):  # the covers the anime list already found
-            it.query.art_url = it.query.art_url or self.animepage.cover_of(t)
+            shown = self.animepage.cover_of(t)
+            it.query.art_url = it.query.art_url or ("" if is_stand_in(shown) else shown)
         return items
+
+    def anime_version(self) -> None:
+        """Full, TV Size or both chosen: the open season's charts are looked for again in that version."""
+        if not self.animepage.current:
+            return
+        if self.animepage.busy.startswith("Instalando"):
+            self.toast.show_message(tr("Espere terminar a instalação para trocar a versão."))
+            return
+        if self.animepage.busy:
+            self._cancel_page(self.animepage)
+            QTimer.singleShot(150, self.anime_version)
+            return
+        self.anime_find_charts()
 
     def anime_find_charts(self, again: bool = False) -> None:
         """Searches the chart of every song of the open season/film, right in the Anime tab. again: the
@@ -3465,6 +3750,7 @@ class MainWindow(QMainWindow):
         if not todo:
             return
         finder = self.finder()
+        finder.mb = None  # its names take seconds each: left to the quiet search after this one (_second_search)
 
         def work(job):
             find_all([items[i] for i in todo], finder, progress=lambda k, it: job.step.emit(todo[k]),
@@ -3501,7 +3787,7 @@ class MainWindow(QMainWindow):
         thread, job = QThread(self), Job(work)  # its own thread: never waits for nor blocks another task
         job.moveToThread(thread)
         thread.started.connect(job.run)
-        job.step.connect(self.relay.wrap(show))
+        job.step.connect(self.relay.wrap(show), Qt.DirectConnection)
 
         def end(*_):
             thread.quit()
@@ -3562,6 +3848,8 @@ class MainWindow(QMainWindow):
                 after()
             return
         finder = self.finder()
+        if len(todo) > 5:
+            finder.mb = None  # its names take seconds each: left to the quiet search after this one (_second_search)
         sub = [items[i] for i in todo]
 
         def work(job):
@@ -3570,6 +3858,8 @@ class MainWindow(QMainWindow):
         def step(row):
             self.importer.bar.setValue(self.importer.bar.value() + 1)
             self.importer.refresh_row(row)
+            if self.importer.items is items and self.importer.selected() is items[row]:
+                self._import_card()  # its card too: it said "Nenhuma fonte tem a chart" until clicked again
             self._save_queue()
 
         def done(_):
@@ -4417,9 +4707,134 @@ class MainWindow(QMainWindow):
 
         self.start_job("Comprimindo:", work, len(songs), self._video_stage, done, self.videos)
 
+    # ------------------------------------------------------------ the console's card in the PC
+
+    _card = _card_found = _card_ignored = ""  # charts folder: in use, in the PC, and left aside by the user
+    _card_probing = False
+    _card_box = None
+
+    def _watch_card(self) -> None:
+        """Looks for the card now and every 3 seconds, off the window's thread. Only looks: writes nothing."""
+        if self.quiet or "PYTEST_CURRENT_TEST" in os.environ:
+            return
+        from ..core.card import find_card
+
+        def look():
+            if not self._card_probing:
+                self._card_probing = True
+                threading.Thread(target=lambda: self.card_probed.emit(find_card()), daemon=True).start()
+
+        self.card_probed.connect(self._card_state)
+        self._card_state(find_card())
+        self._card_timer = QTimer(self)
+        self._card_timer.setInterval(3000)
+        self._card_timer.timeout.connect(look)
+        self._card_timer.start()
+
+    def _card_state(self, songs: str) -> None:
+        """songs: the charts folder of the card in the PC, or "". The library follows it, never in mid-task."""
+        self._card_probing = False
+        if (self.settings.game or "switch") != "switch":
+            songs = ""
+        changed, self._card_found = songs != self._card_found, songs
+        if not songs:
+            self._card_ignored = ""
+        want = "" if songs == self._card_ignored else songs
+        if want != self._card and not (self._job or self._install_worker or self._thread):
+            self._use_card(want)
+        elif changed:
+            self._show_card()
+
+    def _use_card(self, songs: str) -> None:
+        """The card becomes the library (or, with "", the PC's folder does again)."""
+        self._card = songs
+        if songs:
+            self._card_ignored = ""
+            Path(songs).mkdir(exist_ok=True)  # the game is there with no charts yet
+            if self._card_box is not None:
+                self._card_box.reject()  # it was asking for the card
+        if self.library.anime_view is not None:
+            self._after_scan = self._reopen_anime
+        self.refresh()
+        if Path(self.root).is_dir():
+            self.start_scan()
+        if not self.quiet:
+            if songs:
+                self.toast.show_message(tr("<b>Cartão SD conectado</b><br>O programa achou as músicas do Switch em {0} e "
+                                           "já está usando essa pasta.").format(songs), 10)
+            else:
+                self.toast.show_message(tr("O programa voltou a usar a pasta do PC: {0}").format(self.root), 8)
+
+    def _reopen_anime(self) -> None:
+        if self.library.anime_view is not None:
+            walking, self._walking = self._walking, True  # the same step for the arrow Voltar
+            self.library.open_anime(set())
+            self._walking = walking
+
+    def _show_card(self) -> None:
+        drive = Path(self._card or self._card_found).drive
+        on = (self.settings.game or "switch") == "switch"
+        self.home.show_card(on, drive, bool(self._card))
+        self.settings_page.show_card(on, self._card)
+
+    def _card_button(self) -> None:
+        """Início: use the PC's folder, use the card, or (no card) choose a folder."""
+        if self._card:
+            self._leave_card()
+        elif self._card_found:
+            self._card_ignored = ""
+            self._card_state(self._card_found)
+        else:
+            self.choose_library()
+
+    def _leave_card(self) -> None:
+        self._card_ignored = self._card_found
+        self._card_state(self._card_found)
+
+    def _ask_folder(self) -> bool:
+        """Before asking for a folder of the PC: the card is the easier way. Closes by itself when it is inserted."""
+        if self.quiet or (self.settings.game or "switch") != "switch":
+            return True
+        box = self._card_box = QMessageBox(self)
+        box.setWindowTitle(tr("Onde ficam as músicas"))
+        box.setText(tr("<b>Recomendado: coloque o cartão SD do Switch no PC.</b>"))
+        box.setInformativeText(tr("O programa acha as músicas sozinho e salva direto no cartão: você não precisa copiar "
+                                  "nada depois.<br><br>Se preferir, escolha uma pasta do PC. Aí, no fim, copie as "
+                                  "pastas para <b>switch › switch-hero › songs</b> no cartão (Ctrl+C e Ctrl+V)."))
+        card = box.addButton(tr("Usar o cartão SD"), QMessageBox.ActionRole) if self._card_found else None
+        pc = box.addButton(tr("Escolher pasta do PC"), QMessageBox.AcceptRole)
+        box.addButton(tr("Cancelar"), QMessageBox.RejectRole)
+        box.exec()
+        self._card_box = None
+        if card is not None and box.clickedButton() is card:
+            self._card_ignored = ""
+            self._card_state(self._card_found)
+        return box.clickedButton() is pc
+
+    def _pick_folder(self, path: str) -> None:
+        """The folder chosen by hand: the card's own (kept as the card, whatever its letter) or one of the PC."""
+        from ..core.card import songs_of_pick
+
+        songs = songs_of_pick(path)
+        if songs:
+            self.settings.library_path = self._lib_seen
+            self._card_ignored = ""
+            self._card_found = songs
+        else:
+            self.settings.library_path = str(Path(path)) if path else ""
+            self._card, self._card_ignored = "", self._card_found
+        self._lib_seen = self.settings.library_path
+        self.settings.save()
+        self.settings_page.library.setText(self.settings.library_path)
+        if songs and self._card != songs:
+            self._use_card(songs)
+
     @property
     def root(self) -> str:
-        """The library: the folder the user chose or, until then, the program's own Músicas folder."""
+        """The library: the console's card when it is in the PC, else the folder the user chose or, until then, the
+        program's own Músicas folder."""
+        if self._card:
+            return self._card
         if self.settings.library_path:
             return str(Path(self.settings.library_path))
         d = default_library()
@@ -4449,7 +4864,8 @@ class MainWindow(QMainWindow):
             recent = [by_folder[f] for f in self.catalog.recent_folders(self.root) if f in by_folder]
             self.home.set_library(self.root, songs, recent)
             self.library.set_songs(songs)
-            self._warm_volumes(songs)
+            if not self._card:  # (it reads every audio file: slow on a card, and it could not be ejected meanwhile)
+                self._warm_volumes(songs)
             self._show_wishlist()  # a heart whose song got installed leaves that list
             self.search.set_library(songs)
             # the big lists (1,000+ rows each) are rebuilt when their tab is opened, not all at once after every
@@ -4482,8 +4898,10 @@ class MainWindow(QMainWindow):
         # the theme the screens were built in; never read it from self.settings: the Settings page edits that same
         # object before saving, so the old theme was already gone and a change looked like no change (no restart)
         old_theme = getattr(self, "_look", None) or getattr(self, "settings", s).theme
-        old_lib = getattr(getattr(self, "settings", None), "library_path", None)
+        old_lib = self._lib_seen  # (the Settings page edits this same object before saving)
         self.settings = s
+        if old_lib != s.library_path:
+            self._pick_folder(s.library_path)
         busy = bool(self._job or self._install_worker)  # a library scan is not a reason: it is read-only, stops
         from ..i18n import language
 
@@ -4580,15 +4998,15 @@ class MainWindow(QMainWindow):
             self.toast.show_message(tr("Feche e abra o programa para o tema novo valer em todas as telas."))
 
     def choose_library(self) -> None:
+        if not self._ask_folder():
+            return
         start = self.settings.library_path or self.root
         ch = Path.home() / "Documents" / "Clone Hero" / "Songs"
         if not start and self.settings.game == "clonehero" and ch.is_dir():  # Clone Hero's default, when present
             start = str(ch)
         d = QFileDialog.getExistingDirectory(self, tr("Escolha a pasta das músicas"), start)
         if d:
-            self.settings.library_path = str(Path(d))
-            self.settings.save()
-            self.settings_page.library.setText(self.settings.library_path)
+            self._pick_folder(d)
             self.refresh()
             self.start_scan()  # the new folder is read at once, in the background
 
@@ -4645,7 +5063,11 @@ class MainWindow(QMainWindow):
         try:
             if self.stack.currentIndex() != row:  # back (or on) to the tab of that step
                 self.nav.setCurrentRow(row)
-            if state is None:
+            if page is self.library:  # its list, or "Juntar animes…" in its place
+                self.library.close_anime()
+                if state == ("anime",):
+                    self.library._anime_last()
+            elif state is None:
                 pass  # just the tab
             elif state[0] == "list":
                 _k, items, name, cover = state
@@ -4703,6 +5125,8 @@ class MainWindow(QMainWindow):
             self._nav_push((row, None))
         if self.song_panel.isVisible() and self.stack.currentIndex() != row:
             self.song_panel.close_panel()  # the card belongs to the tab it was opened in
+        if page is self.library and self.stack.currentIndex() != row:
+            self.library.close_anime()  # coming from another tab: the list
         self.stack.setCurrentIndex(row)
         self._update_walk()  # the arrows walk this tab's own history
         self.top_search.setVisible(page is self.home)  # the other tabs have their own search field
@@ -4746,6 +5170,12 @@ class MainWindow(QMainWindow):
         self.search.query.setText(q)
         self.go(self.search)
         self.search._search()
+
+    def anime_of_song(self, anime: str, title: str, artist: str) -> None:
+        """The anime's name clicked in a card: Modo Anime searches it, opens the season (or film) that has this song
+        and selects the song there."""
+        self._anime_want = (anime, title, artist)
+        self.search_anime(anime)
 
     def search_anime(self, q: str) -> None:
         self.animepage.query.setText(q)
@@ -4806,6 +5236,8 @@ class MainWindow(QMainWindow):
         self.videos.set_playing(key)
         self.genpage.tracks.set_playing(key)
         self.genpage.set_playing(key)
+        if self.library.anime_view is not None:
+            self.library.anime_view.set_playing(key)
         if getattr(self, "_gen_table", None) is not None:  # the open "Músicas sem chart" window
             try:
                 self._gen_table.set_playing(key)
@@ -4937,6 +5369,9 @@ class MainWindow(QMainWindow):
 
         for page in (s, imp, self.videos, self.lyricspage):
             page.card_box, page.card = embed_card(self.settings.theme, page.details)
+            page.card.artist_clicked.connect(self.artist_charts)
+            page.card.album_clicked.connect(self.album_songs)
+            page.card.anime_clicked.connect(self.anime_of_song)
             page.card_box.whole = page is self.videos  # its column scrolls: the card stays whole above the preview
             side = page.card_box.parentWidget()
             if not isinstance(side, QSplitter):  # the card on the list's top line (Vídeos too)
@@ -5235,7 +5670,7 @@ class MainWindow(QMainWindow):
         facts = [x for x in (r.album, r.year, f"charter: {r.charter}" if r.charter else "",
                              "com letra" if r.has_lyrics else "", "com vídeo" if r.has_video else "") if x]
         conf = getattr(r, "confidence", 0)
-        info = {"name": r.name, "artist": r.artist, "album": " · ".join(facts), "album_name": r.album, "added": "",
+        info = {"name": r.name, "artist": r.artist, "album": " · ".join(facts), "album_name": r.album, "genre": r.genre, "added": "",
                 "length": f"{ms // 60000}:{ms // 1000 % 60:02d}" if ms else "",
                 "status": tr("Não instalada") + (tr(" · {0}% de confiança").format(conf) if conf else ""),
                 "ok": True, "diffs": r.guitar, "cover_path": "", "fav": None, "problems": []}
@@ -5278,14 +5713,17 @@ class MainWindow(QMainWindow):
             r = it.chosen
             ms = r.length_ms
             conf = getattr(r, "confidence", 0)
-            info = {"name": name, "artist": artist, "album": f"{t.anime} · {t.label}" if t.anime else t.label,
+            info = {"name": name, "artist": artist, "anime": t.anime, "album": t.label,
                     "album_link": False, "added": "", "length": f"{ms // 60000}:{ms // 1000 % 60:02d}" if ms else "",
                     "status": tr("Chart encontrada") + (tr(" · {0}% de confiança").format(conf) if conf else ""),
                     "ok": True, "diffs": r.guitar, "cover_path": "", "fav": None, "problems": []}
             acts = [("Instalar na biblioteca", "download", lambda: self.install_result(r), "primary"),
                     ("Ouvir prévia (30 s)", "play", lambda: self.animepage.preview_requested.emit(name, artist), "")]
+            if page.only_short(it):
+                info["status"] = tr("Só existe a TV Size")
+                acts.append(("Gerar a completa com IA", "sparkles", lambda: self.send_to_generator([(name, artist)]), ""))
             return self._open_card(info, acts, self.animepage.cover_of(t) or r.art_url)
-        info = {"name": name, "artist": artist, "album": f"{t.anime} · {t.label}" if t.anime else t.label,
+        info = {"name": name, "artist": artist, "anime": t.anime, "album": t.label,
                 "album_link": False,
                 "length": "", "added": "", "status": "Sem chart na biblioteca", "ok": True, "diffs": None,
                 "cover_path": "", "fav": None, "problems": []}
@@ -5386,7 +5824,8 @@ class MainWindow(QMainWindow):
             bar = getattr(self._job_page, "bar", None)
             what = getattr(self, "_job_what", "") or "Tarefa"
             known = bar is not None and bar.maximum() > bar.minimum()
-            out.append({"key": "job", "what": what, "value": bar.value() - bar.minimum() if known else 0,
+            timed = what.startswith("Gerando a chart") and bool(self._gen_left())  # it brings its own time left
+            out.append({"key": "job", "what": what, "timed": timed, "value": bar.value() - bar.minimum() if known else 0,
                         "maximum": bar.maximum() - bar.minimum() if known else 0, "cancellable": True,
                         "note": " · ".join(x for x in (getattr(self, "_job_stage", ""),
                                                        (self._gen_left() or getattr(self, "_job_note", ""))
@@ -5563,8 +6002,11 @@ class MainWindow(QMainWindow):
 
     def _quick_bar(self) -> None:
         """A task shows first as the small turning ring in the corner; the whole bar opens only when it runs
-        2 seconds or more. Minimized by the person: it stays so until they open it again."""
-        live = bool(self.live_tasks())
+        2 seconds or more (a search: half a second, there is nothing else to look at meanwhile). Minimized by the
+        person: it stays so until they open it again."""
+        tasks = self.live_tasks()
+        live = bool(tasks)
+        wait = 0.5 if any(str(t.get("what", "")).startswith("Procurando") for t in tasks) else 2.0
         bar = self.taskbar
         if not live:
             if getattr(self, "_auto_min", False) and bar.minimized:
@@ -5577,8 +6019,8 @@ class MainWindow(QMainWindow):
             if not bar.minimized:
                 bar.set_minimized(True)
                 self._auto_min = True
-                QTimer.singleShot(2050, self._quick_bar)  # opens at 2 s even when the task sends no news meanwhile
-        elif getattr(self, "_auto_min", False) and now - self._live_since >= 2:
+                QTimer.singleShot(int(wait * 1000) + 30, self._quick_bar)  # opens on time even when the task sends no news meanwhile
+        elif getattr(self, "_auto_min", False) and now - self._live_since >= wait:
             bar.set_minimized(False)
             self._auto_min = False
 
@@ -5788,7 +6230,7 @@ class MainWindow(QMainWindow):
         from ..generate.chartgen import cover_bytes, image_ext
 
         root = self.root
-        if self.quiet or not root or self.settings.simulation:
+        if self.quiet or not root or self.settings.simulation or self._card:  # the card: only what the user asks for
             return
         tried = self.__dict__.setdefault("_cover_tried", set())
         todo = [dict(s) for s in self._library_songs() if not s.get("cover_file") and s.get("folder")
@@ -5881,7 +6323,15 @@ class MainWindow(QMainWindow):
         if DAMAGED and not self.quiet:
             back = "e a última cópia boa foi recuperada" if set(DAMAGED) <= set(RESTORED) else "e um novo foi criado"
             self.inform(tr("Dados do programa"), tr('Um arquivo de dados do programa estava danificado (por exemplo, por falha no disco). Ele foi guardado ao lado com “danificado” no nome {0}. Suas músicas e os backups não foram afetados.').format(back))
+        self._watch_card()
+        if self._card:
+            return  # already being read
         lib = self.settings.library_path or self.root
+        if lib and not Path(lib).is_dir() and Path(lib).parent.parent.name.lower() == "switch":
+            self.settings.library_path = self._lib_seen = ""  # it was the card, chosen in an older version
+            self.settings.save()
+            self.refresh()
+            lib = self.root
         if lib and not Path(lib).is_dir():
             if not self.quiet:
                 QMessageBox.information(self, tr("Biblioteca não encontrada"),
@@ -6190,6 +6640,34 @@ def _windows_frame(win: QMainWindow, theme: str) -> None:
         pass
 
 
+def _show_painted(win: QWidget, intro=None) -> None:
+    """Shows the window only once its first screen is drawn: Windows fills a new window with white until then, a
+    bright flash of almost a second. Meanwhile it is open but cloaked (kept off the screen by Windows itself)."""
+    def cloak(on: bool) -> None:
+        if os.name == "nt":
+            try:
+                import ctypes
+
+                flag = ctypes.c_int(on)
+                ctypes.windll.dwmapi.DwmSetWindowAttribute(ctypes.c_void_p(int(win.winId())), 13, ctypes.byref(flag), 4)
+            except Exception:  # purely cosmetic
+                pass
+
+    from PySide6.QtCore import QEventLoop
+
+    cloak(True)
+    try:
+        win.show()
+        end = time.monotonic() + 3  # never kept hidden for longer, whatever happens
+        while not win.windowHandle().isExposed() and time.monotonic() < end:
+            QApplication.processEvents(QEventLoop.ExcludeUserInputEvents, 20)
+        win.repaint()
+    finally:
+        if intro:
+            intro.close()  # before the window appears: never the logo over the dark window
+        cloak(False)
+
+
 RUNNING_SCALE = [0]  # the Tamanho das telas choice this copy was started with (0 = automatic)
 
 
@@ -6209,11 +6687,16 @@ def _apply_scale() -> None:
 
 
 def run() -> int:
+    from .design import asset
+    from .taskbar import APP_ID, set_window_icon
+
     if os.name == "nt":  # own taskbar group and icon instead of Python's
         try:
             import ctypes
 
-            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("SwitchWave.UltimateManager")
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(APP_ID)
+            # busy for over 5 s at the start: Windows would cover the see-through logo with its own opaque copy
+            ctypes.windll.user32.DisableProcessWindowsGhosting()
         except Exception:
             pass
     if QApplication.instance() is None:
@@ -6236,6 +6719,7 @@ def run() -> int:
     if server is None:
         return 0  # SwitchWave is already open: its window came to the front
     app._sw_server = server  # closed by a restart (new theme), so the new copy does not see this one as "open"
+    sys.setswitchinterval(0.0005)  # the window gets its turn 10x sooner while the library is read (it froze ~4 s)
     settings = Settings.load()
     apply_look(app, settings.theme)
     intro = None
@@ -6245,14 +6729,13 @@ def run() -> int:
         intro = Intro()
         intro.play(sound=settings.intro_sound)
     win = MainWindow(settings)
-    win.show()
-    if intro:
-        intro.close()
+    _windows_frame(win, settings.theme)
+    set_window_icon(int(win.winId()), asset("img", "switchwave.ico"))
+    _show_painted(win, intro)
     QTimer.singleShot(0, win.startup_checks)
     if os.environ.pop("SHUM_TOUR", None):  # the language was changed on the tour's first step: it starts again
         QTimer.singleShot(1500, win.start_tour)
     server.newConnection.connect(lambda: _bring_to_front(win, server))
-    _windows_frame(win, settings.theme)
     _hang_watch(app)
     _children_die_with_app()
     return app.exec()

@@ -10,7 +10,7 @@ import threading
 import traceback
 
 from PySide6.QtCore import QObject, QSize, Qt, Signal
-from PySide6.QtGui import QColor, QPixmap
+from PySide6.QtGui import QColor, QFont, QPixmap
 from PySide6.QtWidgets import (
     QAbstractItemView, QCheckBox, QFileDialog, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QListWidget, QListWidgetItem,
     QProgressBar, QPushButton, QSizePolicy, QSplitter, QTableWidget, QTableWidgetItem, QTextBrowser, QVBoxLayout, QWidget,
@@ -28,7 +28,8 @@ from .song_card import PANEL_W
 from .song_cell import CELL_W, SongCell, UrlImages, mark_row, play_key, say_box_locked
 from .theme import color
 
-COLUMNS = ("", "", "Título", "Artista", "Duração", "Situação", "Chart escolhido", "Confiança", "Guitarra")  # 1: cover + play
+COLUMNS = ("", "", "Título", "Artista", "Duração", "Situação", "Chart escolhido", "Confiança", "Guitarra",
+           "Anime")  # 1: cover + play; Anime (9) is shown right after Artista
 STATE_COLOR = {FOUND: "ok", INSTALLED: "ok", IN_LIBRARY: "info", REVIEW: "aviso", MISSING: "muted",
                ERROR_ST: "erro", FAILED: "erro", QUEUED: "info", PENDING: "muted"}
 
@@ -103,6 +104,8 @@ class ImportPage(QWidget):
     preview_requested = Signal(object)  # ImportItem to listen to
     playing = ""  # play_key of the song in the player
     artist_requested = Signal(str)  # click on an artist: every chart of that artist
+    list_set = Signal()  # another list on screen
+    anime_requested = Signal(str, str, str)  # anime, title, artist: Modo Anime opens on that song's season
     video_requested = Signal(str)  # library folder name without video
     notice = Signal(str)  # a short confirmation for the pop-up notice
     generate_missing = Signal(list)  # [(title, artist)] of songs no source has a chart for
@@ -163,7 +166,7 @@ class ImportPage(QWidget):
         self.bar.setMinimumWidth(300)  # "Procurando charts 3 de 40" whole
         self.bar.hide()
         self.prefs_btn = QPushButton()  # a gear: the row of actions fits one line
-        self.prefs_btn.setIcon(icon("settings", "#FFFFFF", 18))
+        self.prefs_btn.setIcon(icon("settings", color(theme, "text"), 18))
         self.prefs_btn.setAccessibleName(tr("Preferências"))
         self.prefs_btn.setCheckable(True)
         self.prefs_btn.setToolTip(tr("Preferências: o que fazer além de instalar o chart (vídeo, letra)"))
@@ -236,16 +239,19 @@ class ImportPage(QWidget):
         self.table.verticalHeader().setDefaultSectionSize(48)
         h = self.table.horizontalHeader()
         h.setSectionResizeMode(QHeaderView.Interactive)
-        for col, w in enumerate((36, CELL_W, 190, 140, 70, 130, 180, 80, 80)):
+        for col, w in enumerate((36, CELL_W, 190, 140, 70, 130, 180, 80, 80, 130)):
             self.table.setColumnWidth(col, w)
-        from .widgets import fixed_lead
+        from .widgets import check_column, fixed_lead
 
+        check_column(self.table, 0, lambda: self.all_btn.click())
         fixed_lead(self.table, (0, 1))  # checkbox, cover and ▶: one block, never resized
         from .widgets import FitColumns
 
         # Título, Artista, Situação and Chart share what is left: every column in sight, no sideways bar
         # (narrow: Confiança, Duração and Guitarra hide first; they are in the song's card too)
-        self._fit = FitColumns(self.table, {2: 3, 3: 2, 5: 2, 6: 3}, minimum=80, drop=(7, 4, 8))
+        self._fit = FitColumns(self.table, {2: 3, 3: 2, 5: 2, 6: 3, 9: 2}, minimum=80, drop=(7, 8, 4, 6))
+        h.moveSection(h.visualIndex(9), h.visualIndex(3) + 1)
+        self.table.cellClicked.connect(self._anime_cell)
         self.table.itemSelectionChanged.connect(self._show_details)
         self.table.itemSelectionChanged.connect(self._update_buttons)  # "relacionadas" lights with a selection
         self.table.cellClicked.connect(lambda r, c: c == 0 and r < len(self.items)
@@ -372,6 +378,7 @@ class ImportPage(QWidget):
         self.items = items = unique
         self.list_name = name
         self.fill()
+        self.list_set.emit()
 
     def fill(self) -> None:
         self.spotify_info.setVisible(not self.items)  # a list loaded: that line gives its room to the list
@@ -401,6 +408,33 @@ class ImportPage(QWidget):
         self._update_summary()
         if row == self.table.currentRow():
             self._show_details()
+
+    def _anime_cell(self, row: int, col: int) -> None:
+        q = self.items[row].query if row < len(self.items) else None
+        if col == 9 and q and q.official.get("anime_name") and over_text(self.table, self.table.model().index(row, col)):
+            self.anime_requested.emit(q.official["anime_name"], q.title, q.artists[0] if q.artists else "")
+
+    def set_anime(self, it) -> None:
+        """The anime of a song, known now: only its column (and the count over the list)."""
+        row = next((i for i, x in enumerate(self.items) if x is it), -1)
+        if row >= 0 and self.table.item(row, 9) is not None:
+            self._filling = True
+            self._anime_item(row, it.query)
+            self._filling = False
+            self._update_summary()
+
+    def _anime_item(self, row: int, q) -> None:
+        from .design import anime_color
+
+        name = q.official.get("anime_name", "")
+        cell = QTableWidgetItem(name)
+        cell.setForeground(QColor(anime_color(self.theme)))
+        f = cell.font()
+        f.setWeight(QFont.DemiBold)
+        cell.setFont(f)
+        if name:
+            cell.setToolTip(tr("Ver as músicas de {0} no Modo Anime").format(name))
+        self.table.setItem(row, 9, cell)
 
     def _set_row(self, row: int) -> None:
         self._filling = True
@@ -452,6 +486,7 @@ class ImportPage(QWidget):
                     if tip:
                         cell.setToolTip(tip)
                 self.table.setItem(row, col, cell)
+            self._anime_item(row, q)
             if self.playing:
                 mark_row(self.table, row, self._key(it) == self.playing, self.theme, 1)
         finally:
@@ -546,7 +581,9 @@ class ImportPage(QWidget):
             for it in self.items:
                 count[it.state] = count.get(it.state, 0) + 1
             parts = [f"{v} {STATE_PT[k].lower()}" for k, v in count.items()]
-            self.summary.setText(tr('<b>{0}</b> · {1} músicas').format(html.escape(self.list_name), n))  # marked: on the button
+            self.summary.setText(tr('<b>{0}</b> · {1} músicas').format(html.escape(self.list_name), n)
+                                 + (tr(" · {0} de anime").format(k) if (k := sum(bool(
+                                     i.query.official.get("anime_name")) for i in self.items)) else ""))
             self.summary.setToolTip(", ".join(parts))
         self._update_buttons()
 

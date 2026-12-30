@@ -23,7 +23,7 @@ from ..providers.cache import WebCache
 from .identify import TrackQuery, _latin, add_romaji
 from .japanese import has_japanese
 from .normalize import fold, has_native, match_key, same_words, sound_key, title_key
-from .rank import detect_versions, preference
+from .rank import detect_versions, preference, is_tv_size
 
 FOUND, REVIEW, MISSING, ERROR_ST = "encontrado", "revisar", "nao_encontrado", "erro"
 STATUS_PT = Shown({FOUND: "Chart encontrado", REVIEW: "Conferir", MISSING: "Chart não encontrada", ERROR_ST: "Erro na busca"})
@@ -54,7 +54,7 @@ def title_similarity(variants: list[str], name: str) -> int:
                 short, long_ = sorted((kv, f), key=len)
                 if len(short) >= 4 and long_.startswith(short + " ") and \
                         long_[len(short) + 1:].split()[0] in _SOURCE_WORDS:
-                    s = max(s, 88)  # "abyss" vs "abyss from kaiju no 8"; never "jane" vs "jane says"
+                    s = max(s, 88)  # "title" vs "title from show no 8"; never "title" vs "title says"
                 elif re.findall(r"\d+", kv) != re.findall(r"\d+", f):
                     s = min(s, 60)  # "2 Minutes to Midnight" is not "Minutes to Midnight"; "22" is not "2"
                 elif not same_words(kv, f):
@@ -102,7 +102,7 @@ def match_score(q: TrackQuery, r: ChartResult) -> tuple[int, list[str]]:
     s = 0.6 * t + 0.4 * a
     cap = 100
     if t < 80:
-        cap = t  # a different title ("Toxicity" for "Toxic") is never found, however right the artist
+        cap = t  # a different title ("Titles" for "Title") is never found, however right the artist
     reasons = []
     reasons.append("título confere" if t >= 95 else "título parecido" if t >= 80 else "título diferente")
     if q.artist_names:
@@ -136,9 +136,15 @@ def match_score(q: TrackQuery, r: ChartResult) -> tuple[int, list[str]]:
     return max(0, min(cap, 100, int(round(s)))), reasons
 
 
+def fits(q: TrackQuery, r: ChartResult) -> bool:
+    """Is it the version asked for? ("Só TV Size", "Só Full" in Modo Anime)"""
+    return not q.only or (q.only == "tv") == is_tv_size(r.name, r.album, r.description, r.length_ms)
+
+
 def order_key(r: ChartResult):
+    # The whole song before its TV cut (who asks for the cut gives it more confidence, or accepts nothing else).
     # Near-certain matches are treated as equal so the better chart wins (EMHX guitar, lyrics).
-    return (-(min(r.confidence, 92) // 4), -preference(r), -r.confidence)
+    return (-(min(r.confidence, 92) // 4), is_tv_size(r.name, r.album, r.description, r.length_ms), -preference(r), -r.confidence)
 
 
 @dataclass
@@ -148,6 +154,7 @@ class FindResult:
     candidates: list[ChartResult] = field(default_factory=list)
     searches: list[str] = field(default_factory=list)
     errors: list[str] = field(default_factory=list)
+    other_version: bool = False  # found, but only in the version that was not asked for (TrackQuery.only)
 
     @property
     def best(self) -> ChartResult | None:
@@ -163,8 +170,10 @@ def enrich(q: TrackQuery, mb, log: Callable[[str], None] | None = None) -> None:
                 for alias in mb.title_aliases(q.titles[0], latin_artist):
                     q.add_title(alias)
                     q.official.setdefault("title", alias)
+            # one name in our letters is enough to search with (the others are mostly the writers, seconds each)
+            known = any(_latin(a) for a in q.artist_names)
             for a in list(q.artist_names):
-                if not _latin(a):
+                if not known and not _latin(a):
                     for alias in mb.artist_aliases(a):
                         q.add_artist(alias)
                         q.official.setdefault("artist", alias)
@@ -180,13 +189,19 @@ def plan_queries(q: TrackQuery) -> list[str]:
     latin_titles = [t for t in q.titles if _latin(t)]
     artist = next((a for a in q.artist_names if _latin(a)), "")
     out = []
+    if q.only == "tv" and latin_titles:
+        out.append(f"{latin_titles[0]} tv size")
     for t in latin_titles[:3]:
         out.append(f"{t} {artist}".strip())
     if q.titles and (not latin_titles or has_japanese(q.titles[0])):
         out.append(f"{q.titles[0]} {q.artist}".strip())  # some charts keep the kanji
+    if latin_titles and (q.official.get("anime") or any(ord(c) > 127 for c in artist)) and len(latin_titles[0]) >= 4:
+        out.append(latin_titles[0])  # the title alone: the site does not match "a" with "ô", and an anime's song
+        # is often credited in another way (a foreign band, the singer, the character); match_score still checks who
     if artist:
         out.append(artist)  # every chart of the artist, matched by title locally
-    return list(dict.fromkeys(fold(x) for x in out if x.strip()))
+    # with the accents it came with: the site finds a name with accents by its accents, never without them
+    return list({fold(x): " ".join(x.casefold().split()) for x in reversed(out) if x.strip()}.values())[::-1]
 
 
 class ChartFinder:
@@ -194,6 +209,9 @@ class ChartFinder:
         self.providers = providers
         self.mb = mb
         self.cache = cache or WebCache(None, ttl_days=1)
+        self.anime = None  # (TrackQuery) → bool: adds the names an anime song has in the anime base (AnimeNamer.names_for)
+        self.anime_here = lambda: False  # are those names kept on this PC (no question to a site)?
+        self.shelf = None  # charts kept on this PC (providers.shelf.AnimeShelf), asked before any site
 
     def _search(self, p: Provider, text: str) -> list[ChartResult]:
         key = f"search:{p.id}:{text}"
@@ -205,11 +223,68 @@ class ChartFinder:
         self.cache.put(key, [r.__dict__ | {"confidence": 0, "reasons": [], "versions": []} for r in results])
         return results
 
+    def quick(self, q: TrackQuery, cancel: Callable[[], bool] | None = None) -> FindResult | None:
+        """One question to each source, the most likely one: the answer when it is certain, else None (find() then
+        looks everywhere; what was asked here is not asked again)."""
+        if self.anime and self.anime_here() and not q.official.get("anime"):
+            self.anime(q)
+        short = lambda r: not q.only and "TV Size" not in q.versions and is_tv_size(  # noqa: E731
+            r.best.name, r.best.album, r.best.description, r.best.length_ms)  # the whole one may be under another name
+        near = self._near(q)
+        if near is not None and not short(near):
+            return near
+        if has_japanese((q.titles or [q.title])[0]):
+            return None  # its Latin name is needed first
+        res = self._find(q, cancel, quick=True)
+        return res if res.status == FOUND and res.best.confidence >= 90 and not short(res) else None
+
+    def _near(self, q: TrackQuery) -> FindResult | None:
+        """The song among the charts kept on this PC, when it is certain."""
+        if self.shelf is None:
+            return None
+        add_romaji(q)
+        cands = self.shelf.search(q.titles)
+        for r in cands:
+            self._judge(q, r)
+        cands = sorted((r for r in cands if r.confidence >= 90 and r.guitar and fits(q, r)), key=order_key)[:15]
+        return FindResult(q, FOUND, cands) if cands else None
+
+    @staticmethod
+    def _judge(q: TrackQuery, r: ChartResult) -> None:
+        r.versions = detect_versions(r.name, r.album, r.description)
+        r.confidence, r.reasons = match_score(q, r)
+        r.reasons.append("guitarra nas 4 dificuldades" if r.guitar == "EMHX" else
+                         f"guitarra só em {r.guitar}" if r.guitar else "sem guitarra principal")
+
     def find(self, q: TrackQuery, cancel: Callable[[], bool] | None = None) -> FindResult:
+        """The quick ways first: the names it came with (Japanese read by the program itself); then, as an anime's song,
+        the names Modo Anime would use; the official names of MusicBrainz, seconds each, only when those fail."""
+        res = self._near(q) or self._find(q, cancel, names=False)
+        stop = lambda: res.status == ERROR_ST or bool(cancel and cancel())  # noqa: E731
+        if res.status == FOUND and res.best.confidence >= 75 or stop():
+            return res
+        if self.anime and not q.official.get("anime") and self.anime(q):
+            res = self._better(res, self._near(q) or self._find(q, cancel, names=False))
+            if res.status == FOUND or stop():
+                return res
+        if self.mb is not None and (any(has_japanese(t) for t in q.titles[:1])
+                                    or not any(_latin(a) for a in q.artists)):
+            res = self._better(res, self._find(q, cancel))
+        return res
+
+    @staticmethod
+    def _better(a: FindResult, b: FindResult) -> FindResult:
+        if b.status == FOUND and (a.status != FOUND or b.best.confidence > a.best.confidence):
+            return b
+        b.other_version = b.other_version or a.other_version
+        return b if a.status != FOUND and b.candidates else a
+
+    def _find(self, q: TrackQuery, cancel: Callable[[], bool] | None = None, quick: bool = False,
+              names: bool = True) -> FindResult:
         res = FindResult(q)
-        enrich(q, self.mb, res.errors.append)
+        enrich(q, self.mb if names and not quick else None, res.errors.append)
         seen: dict[tuple[str, str], ChartResult] = {}
-        queries = plan_queries(q)
+        queries = plan_queries(q)[:1 if quick else None]
         failures = 0
 
         def ask(p):  # one source's searches, in order (each source is another site: they are asked together)
@@ -244,16 +319,10 @@ class ChartFinder:
                 for r in found:
                     if (r.provider, r.id) in seen:
                         continue
-                    r.versions = detect_versions(r.name, r.album, r.description)
-                    r.confidence, r.reasons = match_score(q, r)
-                    if r.guitar == "EMHX":
-                        r.reasons.append("guitarra nas 4 dificuldades")
-                    elif r.guitar:
-                        r.reasons.append(f"guitarra só em {r.guitar}")
-                    else:
-                        r.reasons.append("sem guitarra principal")
+                    self._judge(q, r)
                     seen[(r.provider, r.id)] = r
-        cands = [r for r in seen.values() if r.confidence >= 50]
+        cands = [r for r in seen.values() if r.confidence >= 50 and fits(q, r)]
+        res.other_version = any(r.confidence >= 60 and r.guitar and not fits(q, r) for r in seen.values())
         res.candidates = sorted(cands, key=order_key)[:15]
         # the game plays the guitar part: a chart with only drums (or vocals…) is no chart for it. The first one
         # WITH guitar comes first; none with guitar: "chart não encontrada" (the AI can make one), never "encontrada"

@@ -55,6 +55,9 @@ def stylesheet(name: str) -> str:
     c = COLORS.get(name, COLORS["dark"])
     # Qt draws its "up-arrow" for A→Z: shown as a chevron pointing down (first click), up for Z→A
     down, up = _chevron("chevron-up", c["primary2"]), _chevron("chevron-down", c["primary2"])
+    # a button that undoes: background, border, text, background under the mouse
+    undo = {"light": ("#FDE7EF", "#BE1D5C", "#9D174D", "#FBD3E1"),
+            "gray": ("#5E3F4B", "#F0508C", "#FFD0E0", "#6E4A58")}.get(name, ("#3D1730", "#EE4785", "#FBA9C9", "#501E3E"))
     combo = _chevron("chevron-down", c["text2"])
     dark = name != "light"
     r = RADIUS
@@ -164,6 +167,8 @@ def stylesheet(name: str) -> str:
     QPushButton#Primary:hover {{ background: {grad_hover}; }}
     QPushButton#Primary:pressed {{ background: {c['primary']}; }}
     QPushButton#Primary:disabled {{ background: {_rgba(c['surface2'], 0.6)}; color: {c['disabled']}; }}
+    QPushButton#Primary[undo="true"] {{ background: {undo[0]}; color: {undo[2]}; border: 1px solid {undo[1]}; }}
+    QPushButton#Primary[undo="true"]:hover {{ background: {undo[3]}; }}
     QPushButton#Ghost {{ background: transparent; border: 1px solid transparent; color: {c['text2']}; font-weight: 500; }}
     QPushButton#Ghost:hover {{ background: {_rgba(c['surface2'], 0.7)}; border-color: {c['border']}; color: {c['text']}; }}
     QPushButton#Ghost:disabled {{ background: transparent; border-color: transparent; color: {c['disabled']}; }}

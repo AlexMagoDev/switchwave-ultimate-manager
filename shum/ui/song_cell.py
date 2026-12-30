@@ -14,7 +14,7 @@ from PySide6.QtWidgets import QAbstractItemView, QHBoxLayout, QLabel, QPushButto
 
 from ..matching.normalize import fold
 from .design import icon, tc
-from .widgets import sortable
+from .widgets import sortable, tick_item
 
 COVER = 40
 
@@ -461,6 +461,7 @@ class UnchartedTable(QWidget):
     opened = Signal(dict)  # a click on the title or artist: that song's card
     dropped = Signal(dict)  # a song dragged here from the search list beside (Gerar Chart)
     changed = Signal()  # songs taken out of the list
+    CHECK = 6  # the ticks: last in the data, shown first
 
     def __init__(self, theme: str, heading: str, button: str = "Gerar com IA",
                  many: str = "Gerar com IA as marcadas", removable: bool = False):
@@ -474,9 +475,9 @@ class UnchartedTable(QWidget):
         self.heading = QLabel(tr_live(heading))
         self.heading.setObjectName("Muted")
         self.heading.setWordWrap(True)
-        self.table = QTableWidget(0, 6)
+        self.table = QTableWidget(0, 7)
         sortable(self.table, lambda: [self.tracks])
-        self.table.setHorizontalHeaderLabels([tr_live(c) for c in ["", "Título", "Artista", "Duração", "", "Chart online"]])
+        self.table.setHorizontalHeaderLabels([tr_live(c) for c in ["", "Título", "Artista", "Duração", "", "Chart online", ""]])
         self.results: dict[tuple[str, str], object] = {}  # (title, artist) -> best chart found by "Procurar"
         self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
         self.table.setSelectionMode(QAbstractItemView.NoSelection)
@@ -486,8 +487,9 @@ class UnchartedTable(QWidget):
         self.table.setWordWrap(True)  # a long title: two lines in the row, never wider (as in Modo Anime)
         h = self.table.horizontalHeader()
         h.setSectionResizeMode(QHeaderView.Interactive)
-        from .widgets import fixed_lead
+        from .widgets import check_column, fixed_lead
 
+        check_column(self.table, self.CHECK, self._toggle_all)
         fixed_lead(self.table, (0,))  # cover and ▶: one block, never resized
         for col, w in enumerate((CELL_W, 220, 160, 70)):  # the title no wider than it needs
             self.table.setColumnWidth(col, w)
@@ -501,7 +503,7 @@ class UnchartedTable(QWidget):
         self.find_btn.setToolTip(tr("Procura de novo, em todas as fontes, uma chart feita por pessoas para as marcadas"))
         self.find_btn.setEnabled(False)
         self.find_btn.clicked.connect(lambda: self.find_many.emit(self.checked()))
-        self.table.itemChanged.connect(lambda it: it.column() == 1 and self._update_many())
+        self.table.itemChanged.connect(lambda it: it.column() == self.CHECK and self._update_many())
         self.table.cellClicked.connect(lambda r, c: c in (1, 2, 3) and r < len(self.tracks)
                                        and self.opened.emit(self.tracks[r]))
         self.removable = removable
@@ -528,7 +530,8 @@ class UnchartedTable(QWidget):
             self.del_btn.hide()
         if removable:  # Gerar Chart: a list to generate from, filled by dragging songs in; no chart search here
             self.find_btn.hide()
-            self.table.setHorizontalHeaderLabels([tr_live(c) for c in ["", "Título", "Artista", "Duração", "", ""]])
+            self.table.setHorizontalHeaderLabels([tr_live(c) for c in ["", "Título", "Artista", "Duração", "", "", ""]])
+            check_column(self.table, self.CHECK, self._toggle_all)  # (new titles: its tip again)
             for col, w in ((1, 190), (3, 64), (4, 80)):
                 self.table.setColumnWidth(col, w)
             self.table.horizontalHeader().setStretchLastSection(False)
@@ -564,7 +567,7 @@ class UnchartedTable(QWidget):
             b.setVisible(bool(self.tracks))
 
     def _toggle_all(self) -> None:
-        cells = [self.table.item(r, 1) for r in range(self.table.rowCount())]
+        cells = [self.table.item(r, self.CHECK) for r in range(self.table.rowCount())]
         on = not all(c is not None and c.checkState() == Qt.Checked for c in cells)
         self.table.blockSignals(True)
         for c in cells:
@@ -597,7 +600,7 @@ class UnchartedTable(QWidget):
         self.changed.emit()
 
     def check_first(self) -> None:
-        it = self.table.item(0, 1)
+        it = self.table.item(0, self.CHECK)
         if it is not None:
             it.setCheckState(Qt.Checked)
             self.table.selectRow(0)
@@ -620,7 +623,7 @@ class UnchartedTable(QWidget):
 
     def checked(self) -> list[tuple[str, str]]:
         return [(t["title"], t["artist"]) for row, t in enumerate(self.tracks)
-                if self.table.item(row, 1) and self.table.item(row, 1).checkState() == Qt.Checked]
+                if self.table.item(row, self.CHECK) and self.table.item(row, self.CHECK).checkState() == Qt.Checked]
 
     def _update_many(self) -> None:
         n = len(self.checked())
@@ -644,6 +647,7 @@ class UnchartedTable(QWidget):
             cell.play.connect(lambda t=t: self.preview.emit(t))
             self.art.attach(cell, t.get("cover", ""), t.get("title", ""))
             self.table.setCellWidget(row, 0, cell)
+            self.table.setItem(row, self.CHECK, tick_item(False))  # tick several to send them together
             secs = int(t.get("seconds") or 0)
             title = t.get("save_title") or t["title"]
             artist = t["artist"] if t.get("save_artist") is None else t["save_artist"]
@@ -652,25 +656,28 @@ class UnchartedTable(QWidget):
                 it.setToolTip(v + (f" · {t['album']}" if col == 1 and t.get("album") else ""))
                 if not (self.removable and col in (1, 2)):
                     it.setFlags(it.flags() & ~Qt.ItemIsEditable)
-                if col == 1:  # tick several to send them together
-                    it.setFlags(it.flags() | Qt.ItemIsUserCheckable)
-                    it.setCheckState(Qt.Unchecked)
                 self.table.setItem(row, col, it)
             b = QPushButton(self.button)
             b.setToolTip(tr("Nenhuma fonte tem chart desta música: o Gerador de charts IA cria uma."))
             b.clicked.connect(lambda _=False, t=t: self.generate.emit(t["title"], t["artist"]))
+            if self.removable:
+                b.setStyleSheet("QPushButton { margin: 7px 4px; padding: 4px 6px; }")  # air around it, in the middle of the row
             self.table.setCellWidget(row, 4, b)
             self.table.setItem(row, 5, QTableWidgetItem(""))
             if self.removable:
                 x = QPushButton()
                 x.setIcon(icon("x", tc(self.theme, "text2"), 16))
                 x.setToolTip(tr("Tirar da lista"))
-                x.setFixedSize(32, 32)
-                x.setStyleSheet("QPushButton { border: none; background: transparent; border-radius: 16px; }"
+                x.setStyleSheet("QPushButton { border: none; background: transparent; border-radius: 16px; margin: 8px 6px; padding: 0; }"
                                 f"QPushButton:hover {{ background: {tc(self.theme, 'surface2')}; }}")
                 x.clicked.connect(lambda _=False, t=t: self.remove([(t["title"], t["artist"])]))
                 self.table.setCellWidget(row, 5, x)
         self.table.blockSignals(False)
+        if self.removable:  # as wide as the longest thing its button says: it never goes over the ×
+            fm = self.table.fontMetrics()
+            words = (self.button, tr("Gerando…"), tr("Na fila"), tr("Conferindo…"))
+            self.table.setColumnWidth(4, max(fm.horizontalAdvance(w) for w in words) + 44)
+            self._fit.fit()
         self.mark_busy(getattr(self, "_busy_states", {}), force=True)
 
     def mark_busy(self, states: dict, force: bool = False) -> None:

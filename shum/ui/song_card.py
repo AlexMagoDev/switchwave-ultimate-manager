@@ -29,7 +29,7 @@ PANEL_W = CARD_W  # the panel is exactly the card's width: what sits under it (o
 C = {"bg1": "#231B3D", "bg2": "#17122B", "border": "#33295A", "text": "#F4F1FF", "muted": "#B8B0D6",
      "icon": "#A99FD0", "line": "#2E2650", "btn": "#272042", "btn_border": "#3B3266", "btn_hover": "#322A55",
      "ok": "#34D399", "ok_bg": "#0F3A2C", "bad": "#F87171", "bad_bg": "#3A1620", "off": "#5F5880",
-     "off_bg": "#1C1733", "p1": "#6D28D9", "p2": "#A855F7"}
+     "off_bg": "#1C1733", "p1": "#6D28D9", "p2": "#A855F7", "anime": "#C4A1FF"}
 
 SECONDARY = (f"QPushButton {{ background: {C['btn']}; color: {C['text']}; border: 1px solid {C['btn_border']};"
              f" border-radius: 10px; font-size: 14px; padding: 0 14px; }}"
@@ -48,7 +48,7 @@ _DARK = (dict(C), list(DIFFS), SECONDARY, PRIMARY, DANGER, DONE)
 LIGHT = {"bg1": "#F7F7F9", "bg2": "#EFEFF2", "border": "#CDCDD5", "text": "#17171D", "muted": "#45454F",
          "icon": "#5E5E70", "line": "#E0E0E6", "btn": "#EDEDF1", "btn_border": "#C4C4CD", "btn_hover": "#E2E2E8",
          "ok": "#047857", "ok_bg": "#D5F3E5", "bad": "#B91C1C", "bad_bg": "#FCE1E4", "off": "#9A90B8",
-         "off_bg": "#ECECF0"}
+         "off_bg": "#ECECF0", "anime": "#6D28D9"}
 
 
 def use_theme(theme: str) -> None:
@@ -62,7 +62,7 @@ def use_theme(theme: str) -> None:
     if theme == "gray":  # neutral greys like the page (no purple tint), the same light texts
         C.update({"bg1": "#4A4A54", "bg2": "#3F3F48", "border": "#62626E", "line": "#55555F", "btn": "#55555F",
                   "btn_border": "#6A6A76", "btn_hover": "#60606B", "off_bg": "#43434C", "muted": "#D2D2DA",
-                  "icon": "#C4C4CE", "text": "#FFFFFF"})
+                  "icon": "#C4C4CE", "text": "#FFFFFF", "anime": "#DCC6FF"})
         SECONDARY = (f"QPushButton {{ background: {C['btn']}; color: {C['text']}; border: 1px solid {C['btn_border']};"
                      f" border-radius: 10px; font-size: 14px; padding: 0 14px; }}"
                      f"QPushButton:hover {{ background: {C['btn_hover']}; }}"
@@ -158,6 +158,7 @@ class DiffTile(QFrame):
 
 class SongCard(QFrame):
     artist_clicked = Signal(str)
+    anime_clicked = Signal(str, str, str)  # anime, and the song (title, artist) to be found in it
     album_clicked = Signal(str, str)  # album, artist: every song of that album
     fav_toggled = Signal(bool)
 
@@ -206,12 +207,19 @@ class SongCard(QFrame):
         self.more.setMenu(self.more_menu)
         self.title = QLabel()
         self.title.setWordWrap(True)
+        self.title.setTextFormat(Qt.PlainText)
         self._title_css = f"font-weight: 700; color: {C['text']};"
         self.title.setStyleSheet("font-size: 22px; " + self._title_css)
         self.artist = QLabel()
         self.artist.setTextFormat(Qt.RichText)
         self.artist.setTextInteractionFlags(Qt.LinksAccessibleByMouse)
         self.artist.linkActivated.connect(lambda _: self.artist_clicked.emit(self.info.get("artist", "")))
+        self.anime = QLabel()  # from which anime the song is, over the artist, a little brighter; one line too
+        self.anime.setStyleSheet(f"color: {C['anime']}; font-weight: 600;")
+        self.anime.setWordWrap(True)
+        self.anime.setTextFormat(Qt.PlainText)
+        self.anime.setCursor(Qt.PointingHandCursor)
+        self.anime.installEventFilter(self)  # a click opens it in Modo Anime; underlined under the mouse
         self.album = QLabel()  # one line: the end becomes "…" (the whole text in the tooltip)
         self.album.setTextFormat(Qt.RichText)
         self.album.setTextInteractionFlags(Qt.LinksAccessibleByMouse)
@@ -223,6 +231,7 @@ class SongCard(QFrame):
         self.status.setTextFormat(Qt.RichText)
         self.problems = QLabel()
         self.problems.setWordWrap(True)
+        self.problems.setTextFormat(Qt.RichText)  # escaped text
         self.problems.setStyleSheet(f"color: {C['bad']};")
         self.tiles = QHBoxLayout()
         self.tiles.setSpacing(8)
@@ -234,11 +243,11 @@ class SongCard(QFrame):
         self.actions = QVBoxLayout()
         self.actions.setSpacing(8)
 
-        def line(ic: str, w: QLabel) -> QHBoxLayout:
+        def line(ic: str, w: QLabel, tint: str = "icon") -> QHBoxLayout:
             row = QHBoxLayout()
             row.setSpacing(10)
             lab = QLabel()
-            lab.setPixmap(icon_pixmap(ic, C["icon"], 18, self.devicePixelRatioF()))
+            lab.setPixmap(icon_pixmap(ic, C[tint], 18, self.devicePixelRatioF()))
             lab.setFixedSize(20, 20)
             lab.setAlignment(Qt.AlignCenter)
             row.addWidget(lab, 0, Qt.AlignVCenter)  # the symbol level with its text
@@ -257,6 +266,7 @@ class SongCard(QFrame):
         text.setSpacing(8)
         self.title.setAlignment(Qt.AlignLeft | Qt.AlignTop)  # its first line level with the cover's top
         text.addWidget(self.title)
+        text.addLayout(line("tv", self.anime, "anime"))
         text.addLayout(line("user", self.artist))  # a person: who sings it
         text.addLayout(line("disc-3", self.album))  # a record: the album (or the anime)
         text.addStretch(1)  # all packed at the top, right beside the cover (no gap after the title)
@@ -293,9 +303,12 @@ class SongCard(QFrame):
         self.fav.setVisible(info.get("fav") is not None)
         self._fav_icon()
         self.title.setText(info.get("name") or "—")
+        anime = info.get("anime")
+        if anime is None and SongCard.anime_of is not None:
+            anime = SongCard.anime_of(self, info)  # known now, or later through set_anime()
+        self.set_anime(anime or "", fit=False)
         a = info.get("artist", "")
-        self.artist.setText(f"<a href='#' style='color:{C['text']}; text-decoration:none'>{html.escape(a)}</a>"
-                            if a else "—")
+        self._artist_text(10 ** 4)
         self.artist.setToolTip(tr("Ver todas as charts de {0}").format(a) if a else "")
         self.artist.setCursor(Qt.PointingHandCursor if a else Qt.ArrowCursor)
         for w, key, prefix in ((self.album, "album", ""), (self.length, "length", "Duração: "),
@@ -337,6 +350,17 @@ class SongCard(QFrame):
         self._acts = list(actions)
         self._build_buttons(self.MAX_BUTTONS)
         self._refit()
+
+    anime_of = None  # set by the window: (card, info) → the song's anime, "" when it has none or is not known yet
+
+    def set_anime(self, name: str, fit: bool = True) -> None:
+        self.info["anime"] = name
+        self.anime.setText(name)
+        self.anime.setToolTip(tr("Ver as músicas de {0} no Modo Anime").format(name) if name else "")
+        self.anime.setVisible(bool(name))
+        self.anime._row_icon.setVisible(bool(name))
+        if fit:
+            self._refit()
 
     def _build_buttons(self, n: int) -> None:
         """The first n actions as buttons, the rest in the ⋮ menu."""
@@ -458,7 +482,7 @@ class SongCard(QFrame):
         self.setFixedWidth(cw)
         self._set_compact(True)
         self._size_cover(self.SMALL_COVER)
-        self._pin_text(cw - 28 - self.SMALL_COVER - 12 - (self.SIDE_COL - 8))
+        self._pin_text(cw - 30 - self.SMALL_COVER - 12 - (self.SIDE_COL - 8))  # 30: margins and the 1 px border
         has_added = bool(self.info.get("added"))
         self.added.setVisible(has_added)
         self.added._row_icon.setVisible(has_added)
@@ -489,11 +513,29 @@ class SongCard(QFrame):
         head = short[:len(name)] if short.startswith(name[:1]) else short  # the album name may itself be cut
         self.album.setText(tr("<a href='#' style='color:{0}; text-decoration:none'>{1}</a><span style='color:{2}'>{3}</span>").format(C['text'], html.escape(head), C['muted'], html.escape(short[len(head):])))
 
+    def _artist_text(self, room: int) -> None:
+        a = self.info.get("artist", "")
+        short = self.artist.fontMetrics().elidedText(a, Qt.ElideRight, room)
+        self.artist.setText(f"<a href='#' style='color:{C['text']}; text-decoration:none'>{html.escape(short)}</a>"
+                            if a else "—")
+
     def _pin_text(self, tw: int) -> None:
         """Wrapped labels get the height of their real width (Qt's guess depends on the last layout: the card
         would grow and shrink by itself)."""
         if self.info.get("album"):
             self._album_text(tw - 30)  # minus its icon
+        for lab in (self.title, self.anime, self.album):
+            lab.setMinimumHeight(0)  # the song before may have had a taller text: heightForWidth would keep it
+        room = max(40, tw - 30)  # beside the symbol
+        self._artist_text(room)
+        name = self.info.get("anime") or ""
+        if name:  # up to two lines, then "…"
+            self.anime.setText(name)
+            two, cut = 2 * self.anime.fontMetrics().lineSpacing() + 2, name
+            while self.anime.heightForWidth(room) > two and len(cut) > 1:
+                cut = cut[:-1].rstrip()
+                self.anime.setText(cut + "…")
+            self.anime.setFixedHeight(max(20, self.anime.heightForWidth(room)))
         for lab in (self.title, self.album):
             h = lab.heightForWidth(tw) if lab.wordWrap() else -1  # margins included
             if h > 0:
@@ -508,6 +550,14 @@ class SongCard(QFrame):
         if obj is self.cover and ev.type() == QEvent.MouseButtonRelease and ev.button() == Qt.LeftButton:
             self.open_cover()
             return True
+        if obj is self.anime:
+            if ev.type() == QEvent.MouseButtonRelease and ev.button() == Qt.LeftButton and self.info.get("anime"):
+                self.anime_clicked.emit(self.info["anime"], self.info.get("name", ""), self.info.get("artist", ""))
+                return True
+            if ev.type() in (QEvent.Enter, QEvent.Leave):
+                f = self.anime.font()
+                f.setUnderline(ev.type() == QEvent.Enter)
+                self.anime.setFont(f)
         return super().eventFilter(obj, ev)
 
     def open_cover(self):

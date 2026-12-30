@@ -107,6 +107,10 @@ class SetupSteps(QFrame):
         self.folder_btn.setObjectName("Primary")
         self.folder_btn.clicked.connect(self.choose_folder)
         line(self.steps[2], self.folder_btn, self.folder)
+        self.card_tip = QLabel(tr("<b>Recomendado:</b> coloque o cartão SD do Switch no PC. O programa acha as músicas "
+                                  "sozinho e salva direto nele, sem copiar nada depois."))
+        self.card_tip.setWordWrap(True)
+        lay.addWidget(self.card_tip)
 
         # 3 programs
         line(self.steps[3])
@@ -138,7 +142,22 @@ class SetupSteps(QFrame):
         end.addWidget(self.done_btn)
         end.addWidget(self.done_hint)
         end.addStretch(1)
+        self.privacy = QLabel(tr("O SwitchWave não coleta os seus dados. <a href='privacidade'>Privacidade</a>"))
+        self.privacy.setObjectName("Muted")
+        self.privacy.linkActivated.connect(self._privacy)
+        end.addWidget(self.privacy)
         lay.addLayout(end)
+
+    def _privacy(self, _link: str) -> None:
+        from .pages import show_privacy
+
+        show_privacy(self)
+
+    def show_card(self, on: bool, drive: str) -> None:
+        self.card_tip.setVisible(on)
+        if drive:
+            self.folder.setText(f"<span style='color:{tc(self.theme, 'success')}'>✓ "
+                                + tr("Cartão SD do Switch conectado ({0})").format(drive) + "</span>")
 
     def show_state(self, game: str, folder: str, tool_status: list, lang: str = "") -> None:
         for code, b in self.lang_btns.items():

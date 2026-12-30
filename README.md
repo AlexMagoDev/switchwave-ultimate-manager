@@ -1,4 +1,6 @@
-# O que é o SwitchWave e tutorial de instalação
+# SwitchWave — Ultimate Chart Manager para jogos de ritmo
+
+O que é o programa e como instalar, passo a passo.
 
 > 🌎 **English:** SwitchWave is a free Windows program that finds, organizes and prepares charts for rhythm games,
 > with synced lyrics and AI-made charts. The program is available in **English**, **Portuguese (Brazil)** and
@@ -87,6 +89,10 @@ escolha o SwitchWave e clique em **Permitir** ou **Restaurar**. Se precisar, adi
 Na primeira abertura, os **Primeiros passos** pedem o idioma, o jogo e a pasta onde as charts ficam. Depois um
 tutorial rápido mostra cada parte do programa.
 
+**Recomendado: coloque o cartão SD do Switch no PC.** O programa reconhece o cartão pelas pastas dele, acha as charts
+e salva tudo direto nele, sem copiar nada depois. Antes de tirar o cartão, use **Ejetar** no Windows. Se preferir,
+escolha uma pasta do PC e, no fim, copie as pastas das charts para `switch/switch-hero/songs` no cartão.
+
 **Atualizações:** o SwitchWave procura versões novas automaticamente.
 
 ## Gostou? Apoie o projeto 💜
@@ -110,6 +116,14 @@ Baixe, teste e, se gostar do projeto, considere apoiar para incentivar mais melh
 - Código aberto, sob a licença GPL-3.0: qualquer pessoa pode conferir o que o programa faz.
 - **Direitos autorais:** se você é dono de alguma obra ou marca e acredita que algo aqui viola os seus direitos,
   escreva para **alexmagodev@gmail.com**. Cada pedido é analisado e, quando procede, o conteúdo é retirado.
+
+## Privacidade
+
+**O SwitchWave não coleta os seus dados:** não tem cadastro, propaganda, rastreamento nem servidor próprio. Para
+funcionar, ele consulta serviços da internet e envia só o necessário, como o título e o artista. O texto completo, com
+cada serviço e os seus direitos pela LGPD, está em [Privacidade](shum/assets/privacidade.md)
+([English](shum/assets/privacidade.en.md), [Español](shum/assets/privacidade.es.md)) e em **Configurações › Sobre o
+SwitchWave**.
 
 ## Créditos
 

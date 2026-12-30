@@ -10,14 +10,14 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from ..core.safewrite import Journal, SafeWriteError, sha1
-from ..formats.songini import SongIni
-from ..matching.japanese import ORIGINAL_NAME_KEY, display_fields
+from ..core.safewrite import Journal, SafeWriteError, file_sha1, sha1
+from ..formats.songini import ANIME_KEY, LAST_MARK, SongIni, with_anime, without_anime, without_mark
+from ..matching.japanese import ORIGINAL_NAME_KEY, display_fields, to_ascii
 
 EDITABLE = ("name", "artist", "album", "year", "genre", "charter")
 LABELS_PT = {"name": "Título", "artist": "Artista", "album": "Álbum", "year": "Ano", "genre": "Gênero",
              "charter": "Charter", ORIGINAL_NAME_KEY: "Título original", "shum_original_artist": "Artista original",
-             "shum_romaji_source": "Origem do romaji"}
+             "shum_romaji_source": "Origem do romaji", ANIME_KEY: "Anime (ao lado do título)"}
 
 
 @dataclass
@@ -43,8 +43,9 @@ def _find_ini(folder: Path) -> Path | None:
     return None
 
 
-def plan_ini_edit(folder: str | Path, changes: dict[str, str], note: str = "") -> IniPlan:
-    """Preview a song.ini change. Reads only."""
+def plan_ini_edit(folder: str | Path, changes: dict[str, str], note: str = "", keep_mark: bool = True) -> IniPlan:
+    """Preview a song.ini change. Reads only. A chart at the end of the game's list stays there when its artist
+    is edited (keep_mark)."""
     folder = Path(folder)
     path = _find_ini(folder)
     if path is None:
@@ -54,12 +55,24 @@ def plan_ini_edit(folder: str | Path, changes: dict[str, str], note: str = "") -
         data = path.read_bytes()
         ini, old_sha = SongIni.parse_bytes(data), sha1(data)
         old_vals = ini.values()
+    if keep_mark and changes.get("artist") and old_vals.get("artist", "").startswith(LAST_MARK):
+        changes = {**changes, "artist": LAST_MARK + without_mark(changes["artist"].strip())}
+    anime = changes.get(ANIME_KEY)
+    if anime is not None or ("name" in changes and old_vals.get(ANIME_KEY)):  # the title carries the anime's name
+        anime = to_ascii(old_vals.get(ANIME_KEY, "") if anime is None else anime).strip()
+        name = without_anime((changes.get("name") or old_vals.get("name", "")).strip(), old_vals)
+        changes = {**changes, ANIME_KEY: anime, "name": with_anime(name, anime)}
+        if not name:
+            changes.pop("name")
     real = {k.lower(): v.strip() for k, v in changes.items()
             if v is not None and old_vals.get(k.lower(), "") != v.strip()}
     for k, v in real.items():
         if "\n" in v or "\r" in v:
             return IniPlan(str(folder), str(path), old_vals, real, old_sha, error=f"{k}: quebra de linha não é permitida")
-        ini.set(k, v)
+        if k == ANIME_KEY and not v:
+            ini.drop(k)  # taken out of the title: nothing of it stays in the file
+        else:
+            ini.set(k, v)
     return IniPlan(str(folder), str(path), old_vals, real, old_sha, ini.to_bytes() if real else b"", note)
 
 
@@ -69,7 +82,7 @@ def validator(plan: IniPlan):
     def check(data: bytes) -> None:
         vals = SongIni.parse_bytes(data).values()
         for k, v in plan.changes.items():
-            if vals.get(k) != v:
+            if vals.get(k, "") != v:  # (an empty one may be out of the file)
                 raise ValueError(f"campo {k} não ficou como esperado")
         for k, v in plan.old_values.items():
             if k not in plan.changes and vals.get(k) != v:
@@ -85,6 +98,23 @@ class ApplyReport:
     skipped: list[str] = field(default_factory=list)
     failed: list[str] = field(default_factory=list)
     simulated: bool = False
+
+
+GAME_TAG = ".switchwave-"
+
+
+def _tell_game(journal: Journal, root: str, p: IniPlan, batch_id: str) -> None:
+    """The game keeps a saved list and reads a chart's name and artist again only when the names of the files in its
+    folder change (`src/library.cpp`, folderSignature). So a tiny file named after both texts goes in the folder:
+    another text, another name. Undone with the rest of the batch."""
+    vals = SongIni.parse_bytes(p.new_bytes).values()
+    folder = Path(p.file).parent
+    tag = folder / (GAME_TAG + sha1(f"{vals.get('name', '')}\n{vals.get('artist', '')}".encode("utf-8"))[:10])
+    old = [f for f in folder.iterdir() if f.name.startswith(GAME_TAG) and f != tag]
+    if not tag.exists():
+        journal.write(root, tag, b"SwitchWave", batch_id, "aviso ao jogo: nome ou artista mudou", None)
+    for f in old:
+        journal.remove(root, f, batch_id, "aviso antigo ao jogo", file_sha1(f))
 
 
 def apply_plans(journal: Journal, root: str, plans: list[IniPlan], description: str,
@@ -104,7 +134,9 @@ def apply_plans(journal: Journal, root: str, plans: list[IniPlan], description: 
             journal.write(root, p.file, p.new_bytes, rep.batch_id,
                           f"song.ini: {', '.join(p.changes)}", p.old_sha1, validator(p))
             rep.applied.append(p.song_label)
-        except SafeWriteError as e:
+            if {"name", "artist"} & set(p.changes):
+                _tell_game(journal, root, p, rep.batch_id)
+        except (SafeWriteError, OSError) as e:
             rep.failed.append(f"{p.song_label}: {e}")
             journal.mark_failed(rep.batch_id)
     return rep
@@ -123,3 +155,27 @@ def plan_title_fix(song: dict, official_name: str = "", official_artist: str = "
         return None
     note = "romaji automático: confira" if ch.get("shum_romaji_source") == "automatico" else ""
     return plan_ini_edit(song["folder"], ch, note)
+
+
+def is_last(song: dict) -> bool:
+    """Is this chart already marked to stay at the end of the game's list by artist?"""
+    return (song.get("ini_values") or {}).get("artist", "").startswith(LAST_MARK)
+
+
+def plan_last(song: dict, on: bool, anime: str | None = None) -> IniPlan:
+    """Send a chart to the end of the game's list by artist, or bring it back. Only texts change:
+    the folder keeps its name, so the scores stay. On the way there a Japanese title also becomes readable in-game.
+    anime: the name written after the title ("" takes it out, None leaves the title as it is)."""
+    fix = plan_title_fix(song) if on else None
+    changes = dict(fix.changes) if fix else {}
+    real = without_mark(changes.get("artist") or (song.get("ini_values") or {}).get("artist", "") or song["artist"])
+    changes["artist"] = LAST_MARK + real if on else real
+    if anime is not None:
+        changes.setdefault("name", song["name"])
+        changes[ANIME_KEY] = anime
+    return plan_ini_edit(song["folder"], changes, fix.note if fix else "", keep_mark=False)
+
+
+def plan_anime_name(song: dict, anime: str) -> IniPlan:
+    """Only the anime's name after the title."""
+    return plan_ini_edit(song["folder"], {"name": song["name"], ANIME_KEY: anime})

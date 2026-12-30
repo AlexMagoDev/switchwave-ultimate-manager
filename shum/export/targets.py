@@ -26,6 +26,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
+from ..core.card import clear_archive_bit as _clear_archive_bit
 from ..core.paths import ensure_inside, is_inside
 
 PART = ".shum-part-"
@@ -60,17 +61,6 @@ Progress = Callable[[int], None]  # bytes written since the last call
 
 
 # ------------------------------------------------------------------ folder / microSD card
-
-
-def _clear_archive_bit(path: Path) -> None:
-    if os.name != "nt":
-        return
-    import ctypes
-
-    k32 = ctypes.windll.kernel32
-    attrs = k32.GetFileAttributesW(str(path))
-    if attrs != -1 and attrs != 0xFFFFFFFF and attrs & FILE_ATTRIBUTE_ARCHIVE:
-        k32.SetFileAttributesW(str(path), attrs & ~FILE_ATTRIBUTE_ARCHIVE)
 
 
 def has_archive_bit(path: Path) -> bool:

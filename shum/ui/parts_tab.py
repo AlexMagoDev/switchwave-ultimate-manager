@@ -89,6 +89,10 @@ class PartsTab(QWidget):
         h.setSectionsMovable(True)  # drag a column title to change its place
         h.moveSection(PLAY, 0)
         self.table.setColumnWidth(PLAY, 96)
+        from .widgets import check_column, fixed_lead
+
+        check_column(self.table, 0, lambda: self.mark_all_btn.click())
+        fixed_lead(self.table, (0, PLAY))
         h.setSectionResizeMode(3, QHeaderView.Stretch)
         self.playing = ""
         self._play = play_column(self.table, PLAY, lambda: self.shown, theme, self.play_requested.emit,

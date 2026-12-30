@@ -207,12 +207,89 @@ class FreeColumns(QObject):
             model = hdr.model()
             titled = col >= 0 and model is not None and str(model.headerData(col, Qt.Horizontal) or "").strip()
             skip = getattr(getattr(hdr, "_sort_hints", None), "skip", ())
-            if titled and hdr.sectionsClickable() and col not in skip:
+            if (titled or col == getattr(hdr, "_check_col", -1)) and hdr.sectionsClickable() and col not in skip:
                 shape = Qt.PointingHandCursor
         vp = hdr.viewport()
         QTimer.singleShot(0, lambda: vp.setCursor(shape) if shape is not None else vp.unsetCursor())
 
 
+
+
+CHECK_W = 46  # the box and its ⇅: the cover and the title come right after them
+
+
+class _LeadColumns(QObject):
+    """The ticks (and the cover and ▶ beside them) never leave the start of a list: they cannot be dragged, and a
+    column dropped before them goes right after."""
+
+    def __init__(self, hdr):
+        super().__init__(hdr)
+        self.hdr, self._busy = hdr, False
+        hdr.sectionMoved.connect(self.keep)
+        hdr.viewport().installEventFilter(self)
+
+    def cols(self) -> list[int]:
+        lead = [c for c in self.hdr.property("fixed_cols") or [] if c != self.hdr._check_col]
+        return [self.hdr._check_col, *lead]
+
+    def keep(self, *_a) -> None:
+        if self._busy:
+            return
+        self._busy = True
+        for i, c in enumerate(self.cols()):
+            if self.hdr.visualIndex(c) != i:
+                self.hdr.moveSection(self.hdr.visualIndex(c), i)
+        self._busy = False
+
+    def eventFilter(self, obj, ev):  # noqa: N802 (Qt API)
+        if ev.type() == QEvent.MouseButtonPress:
+            self.hdr.setSectionsMovable(self.hdr.logicalIndexAt(ev.position().toPoint()) not in self.cols())
+        return False
+
+
+def check_column(table, col: int, toggle_all) -> None:
+    """The ticks in a column of their own, always the first one: a click on its title (a small box) sorts the list
+    with the ticked rows first, like the title of any other column; a double click calls toggle_all, what the
+    page's "Selecionar tudo" does. Fill it with tick_item()."""
+    from PySide6.QtCore import QTimer
+
+    hdr = table.horizontalHeader()
+    if getattr(hdr, "_check_timer", None) is None:
+        hdr._check_timer = QTimer(hdr, singleShot=True)  # a click waits to know whether a second one comes
+
+        def double(c: int) -> None:
+            if c == hdr._check_col:
+                hdr._check_timer.stop()
+                toggle_all()
+        hdr.sectionDoubleClicked.connect(double)
+        hdr._check_timer.timeout.connect(lambda: hdr._sort_ticks())
+        hdr._lead = _LeadColumns(hdr)
+    hdr._check_col = col
+    hdr.setSectionResizeMode(col, QHeaderView.Fixed)
+    table.setColumnWidth(col, CHECK_W)
+    hdr.moveSection(hdr.visualIndex(col), 0)
+    it = table.horizontalHeaderItem(col)
+    if it is not None:
+        it.setToolTip(tr("Um clique: marcadas primeiro. Dois cliques: marcar ou desmarcar todas."))
+
+
+def set_undo(button, on: bool) -> None:
+    """A button that does something and, when it is already done, undoes it: the logo's pink while it undoes. For any
+    main button (#Primary) of the program with both actions."""
+    if bool(button.property("undo")) != on:
+        button.setProperty("undo", on)
+        button.style().unpolish(button)
+        button.style().polish(button)
+
+
+def tick_item(on: bool, can: bool = True):
+    """The box of one row; can=False: an empty box that cannot be ticked."""
+    from PySide6.QtWidgets import QTableWidgetItem
+
+    it = QTableWidgetItem("")
+    it.setFlags(Qt.ItemIsEnabled | Qt.ItemIsSelectable | (Qt.ItemIsUserCheckable if can else Qt.NoItemFlags))
+    it.setCheckState(Qt.Checked if on and can else Qt.Unchecked)
+    return it
 
 
 def fixed_lead(table, cols) -> None:
@@ -974,11 +1051,13 @@ class _HeaderCap(QWidget):
         table.setProperty("head_cap", True)
         if not table.horizontalHeader().isVisible() and table.horizontalHeader().isHidden():
             return
-        cap = _HeaderCap(table)
+        cap = table._head_cap = _HeaderCap(table)  # kept: without it Python could drop its half ("no attribute 'table'")
         table.addScrollBarWidget(cap, Qt.AlignTop)
         cap.fit()
 
     def fit(self) -> None:
+        if getattr(self, "table", None) is None:
+            return  # its window is being taken apart
         hdr = self.table.horizontalHeader()
         h = 0 if hdr.isHidden() else hdr.height() or hdr.sizeHint().height()
         if self.height() != h or self.minimumHeight() != h:
@@ -1211,6 +1290,14 @@ def sortable(table, lists, on_sorted=None, skip: tuple = ()) -> None:
     state = {"col": -1, "desc": False}
 
     def clicked(col: int) -> None:
+        if col == getattr(hdr, "_check_col", -1) and getattr(hdr, "_check_timer", None) is not None:
+            from PySide6.QtWidgets import QApplication
+
+            hdr._check_timer.start(QApplication.doubleClickInterval())  # sorts then, if it was a single click
+            return
+        sort(col)
+
+    def sort(col: int) -> None:
         n = table.rowCount()
         if col in skip or n < 2:
             return
@@ -1233,12 +1320,13 @@ def sortable(table, lists, on_sorted=None, skip: tuple = ()) -> None:
                 data.clear()
                 data.update(moved)
         state.update(col=col, desc=desc)
-        hdr.setSortIndicatorShown(True)
         hdr.setSortIndicator(col, Qt.DescendingOrder if desc else Qt.AscendingOrder)
+        hdr.setSortIndicatorShown(col != getattr(hdr, "_check_col", -1))  # (its own arrow is drawn in _SortHints)
         if on_sorted:
             on_sorted()
 
     hdr.sectionClicked.connect(clicked)
+    hdr._sort_ticks = lambda: sort(hdr._check_col)
     hdr._sort_hints = _SortHints(hdr, state, skip)
 
 
@@ -1372,6 +1460,8 @@ class _SortHints(QWidget):
             return 0
         if model is None or col >= model.columnCount():
             return 0
+        if col == getattr(self.hdr, "_check_col", -1):
+            return CHECK_W
         text = str(model.headerData(col, Qt.Horizontal) or "")
         if not text.strip():
             return 0
@@ -1409,7 +1499,7 @@ class _SortHints(QWidget):
             pass  # the table is being closed
 
     def paintEvent(self, _):  # noqa: N802 (Qt API)
-        from PySide6.QtCore import QPointF
+        from PySide6.QtCore import QPointF, QRectF
         from PySide6.QtGui import QColor, QPainter, QPen
 
         from .theme import color
@@ -1437,20 +1527,37 @@ class _SortHints(QWidget):
                 p.setPen(QPen(line, 1))
                 p.drawLine(QPointF(x, h * 0.22), QPointF(x, h * 0.78))
         p.setPen(QPen(c, 1.6, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+        box = getattr(self.hdr, "_check_col", -1)
+        if 0 <= box < model.columnCount() and not self.hdr.isSectionHidden(box):  # the ticks' title: a small ticked box
+            x = self.hdr.sectionViewportPosition(box) + 9
+            if box == self.state["col"]:  # sorted by the ticks
+                p.setPen(QPen(QColor("#A855F7"), 2, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+            p.drawRoundedRect(QRectF(x, h / 2 - 8, 16, 16), 4, 4)
+            p.drawPolyline([QPointF(x + 4, h / 2), QPointF(x + 7, h / 2 + 3.5), QPointF(x + 12.5, h / 2 - 3.5)])
+            if box == self.state["col"]:  # its order now, pointing like the arrow Qt draws on the other titles
+                d = -1 if self.state["desc"] else 1
+                self._chevron(p, x + 26, h / 2 - d * 4, d)
+            else:
+                self._chevron(p, x + 26, h / 2, -1)
+                self._chevron(p, x + 26, h / 2, 1)
+            p.setPen(QPen(c, 1.6, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
         for col in range(model.columnCount()):
             if col in self.skip or self.hdr.isSectionHidden(col) or self.hdr.sectionSize(col) < 40:
                 continue
             if col == self.state["col"]:
                 continue  # Qt's own, brighter arrow is there
             if not str(model.headerData(col, Qt.Horizontal) or "").strip():
-                continue  # the cover / tick column
+                continue  # the cover column
             x = self.hdr.sectionViewportPosition(col) + self.hdr.sectionSize(col) - 16
-            y = h / 2
             for d in (-1, 1):  # a small ˄ above a small ˅
-                tip = y + d * 6.5
-                base = y + d * 2
-                p.drawPolyline([QPointF(x - 3.5, base), QPointF(x, tip), QPointF(x + 3.5, base)])
+                self._chevron(p, x, h / 2, d)
         p.end()
+
+    @staticmethod
+    def _chevron(p, x: float, y: float, d: int) -> None:
+        from PySide6.QtCore import QPointF
+
+        p.drawPolyline([QPointF(x - 3.5, y + d * 2), QPointF(x, y + d * 6.5), QPointF(x + 3.5, y + d * 2)])
 
 
 def fold_help(title: QLabel, note: QLabel, accent: str) -> None:

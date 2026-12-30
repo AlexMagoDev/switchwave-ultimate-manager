@@ -14,7 +14,9 @@ from typing import Callable
 
 from ..install.installer import InstallResult, install_sng
 from ..matching.finder import ERROR_ST, FOUND, MISSING, REVIEW, ChartFinder, FindResult, library_match
+from ..matching.rank import is_tv_size
 from ..matching.identify import TrackQuery, _latin
+from ..formats.songini import ANIME_KNOWN
 from ..matching.japanese import (ORIGINAL_ARTIST_KEY, ORIGINAL_NAME_KEY, ROMAJI_SOURCE_KEY, auto_romaji,
                                   has_japanese, needs_fix, to_ascii)
 from ..i18n import Shown
@@ -51,6 +53,9 @@ def check_library(items: list[ImportItem], songs: list[dict]) -> int:
     n = 0
     for it in items:
         s = library_match(it.query, songs)
+        if s and it.query.only and (it.query.only == "tv") != is_tv_size(s.get("name", ""), s.get("album", ""), "",
+                                                                         s.get("length_ms") or 0):
+            s = None  # the library has the other version of it
         if s:
             it.state, it.library_folder, it.checked = IN_LIBRARY, s["folder_name"], False
             n += 1
@@ -59,8 +64,8 @@ def check_library(items: list[ImportItem], songs: list[dict]) -> int:
 
 def find_all(items: list[ImportItem], finder: ChartFinder, progress: Callable[[int, ImportItem], None] | None = None,
              cancel: Callable[[], bool] | None = None, workers: int = 3) -> None:
-    """Three songs at a time (each waits mostly on the network): a season or playlist is searched about 3x faster.
-    progress(i, item) comes as each one ends, from the worker threads."""
+    """Several songs at a time, in two rounds: one question for each song first (the sure ones show up at once), then
+    the long search, only for the ones left. progress(i, item) comes as each one ends, from the worker threads."""
     from concurrent.futures import ThreadPoolExecutor
 
     def one(i: int, it: ImportItem) -> None:
@@ -68,13 +73,20 @@ def find_all(items: list[ImportItem], finder: ChartFinder, progress: Callable[[i
             return
         if it.state in (IN_LIBRARY, INSTALLED):
             return
-        it.set_find(finder.find(it.query, cancel))
+        got = finder.quick(it.query, cancel) if first else finder.find(it.query, cancel)
+        if got is None or cancel and cancel():
+            return
+        done.add(i)
+        it.set_find(got)
         if progress:
             progress(i, it)
 
-    with ThreadPoolExecutor(max(1, workers)) as pool:
-        for f in [pool.submit(one, i, it) for i, it in enumerate(items)]:
-            f.result()
+    done: set[int] = set()
+    # (a couple at a time in the first round: more would only wait in line for the same site)
+    for first, n in ((True, 3), (False, workers)) if hasattr(finder, "quick") else ((False, workers),):
+        with ThreadPoolExecutor(max(1, min(n, workers))) as pool:
+            for f in [pool.submit(one, i, it) for i, it in enumerate(items) if i not in done]:
+                f.result()
 
 
 def ini_update_for(q: TrackQuery, source: str) -> Callable[[dict], dict]:
@@ -104,6 +116,10 @@ def ini_update_for(q: TrackQuery, source: str) -> Callable[[dict], dict]:
             ch[ROMAJI_SOURCE_KEY] = "automatico" if auto else "fonte:" + q.official.get("source", "MusicBrainz")
         if q.official.get("anime") and not values.get("shum_anime"):
             ch["shum_anime"] = q.official["anime"]  # e.g. "<anime> OP 1" (anime mode)
+        if q.official.get("anime_name"):
+            from ..anime.naming import short
+
+            ch[ANIME_KNOWN] = short(q.official["anime_name"])  # for the library: never searched again
         if q.source_id and not values.get("shum_track_id"):
             ch["shum_track_id"] = q.source_id  # e.g. spotify:track:<id>, to find the song again
         ch["shum_source"] = source

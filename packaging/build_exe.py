@@ -95,8 +95,8 @@ VERSION_INFO = """VSVersionInfo(
   kids=[StringFileInfo([StringTable('041604B0', [
     StringStruct('CompanyName', 'SwitchWave'),
     StringStruct('LegalCopyright', '© 2026 SwitchWave'),
-    StringStruct('ProductName', 'SwitchWave — Ultimate Manager'),
-    StringStruct('FileDescription', 'SwitchWave — Ultimate Manager'),
+    StringStruct('ProductName', 'SwitchWave — Ultimate Chart Manager'),
+    StringStruct('FileDescription', 'SwitchWave — Ultimate Chart Manager'),
     StringStruct('ProductVersion', '{ver}'), StringStruct('FileVersion', '{ver}'),
     StringStruct('OriginalFilename', 'SwitchWave.exe'), StringStruct('InternalName', 'SwitchWave')])]),
     VarFileInfo([VarStruct('Translation', [0x0416, 1200])])])
@@ -125,7 +125,7 @@ def export_dirs() -> list[Path]:
 
 def next_version(exports: list[Path]) -> str:
     """The version in shum/__init__.py; when its zip is already in the export folder, the last number goes up
-    (0.8.1-dev -> 0.8.2-dev) and is saved, so every exported zip has its own version."""
+    (0.8.1 -> 0.8.2) and is saved, so every exported zip has its own version."""
     import re
 
     init = ROOT / "shum" / "__init__.py"
@@ -166,7 +166,7 @@ def main() -> int:
     for doc in ("README.md", "THIRD_PARTY_LICENSES.md", "LICENSE"):  # (the working notes stay on the developer's PC)
         shutil.copy2(ROOT / doc, out / doc)
     bundle_licenses(out)
-    (out / "VERSAO.txt").write_text(f"SwitchWave — Ultimate Manager {__version__}\n", encoding="utf-8")
+    (out / "VERSAO.txt").write_text(f"SwitchWave — Ultimate Chart Manager {__version__}\n", encoding="utf-8")
     if "--sem-programas" not in sys.argv:
         bundle_tools(out)
     archive = shutil.make_archive(str(ROOT / "dist" / f"{NAME}-{__version__}"), "zip", ROOT / "dist", NAME)

@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Callable
 
 from ..core.safewrite import Journal
-from ..formats.songini import SongIni
+from ..formats.songini import SongIni, without_anime, without_mark
 from ..library.scanner import walk_song_folders
 from .archive import ARCHIVE_EXT, ArchiveError, blocked, extract
 from .installer import InstallResult, install_sng, install_staged
@@ -34,7 +34,8 @@ def song_label(folder: Path, fallback: str) -> str:
             v = SongIni.parse_bytes(ini.read_bytes()).values()
         except (OSError, ValueError):
             v = {}
-        name, artist, charter = v.get("name", "").strip(), v.get("artist", "").strip(), v.get("charter", "").strip()
+        name, charter = without_anime(v.get("name", "").strip(), v), v.get("charter", "").strip()
+        artist = without_mark(v.get("artist", "").strip())
         if name:
             return (f"{artist} - {name}" if artist else name) + (f" ({charter})" if charter else "")
     return fallback

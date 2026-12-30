@@ -26,10 +26,11 @@ _ROCK = ("rock", "metal", "punk", "grunge", "hardcore", "emo")
 
 
 def genre_group(song: dict) -> str:
-    """Real metadata only (song.ini genre and album)."""
+    """Real metadata only (what is written in song.ini)."""
+    from ..library.anime import looks_anime
+
     g = (song.get("genre") or "").strip().lower()
-    album = (song.get("album") or "").lower()
-    if "anime" in g or "anime" in album or g.startswith("j-") or "anisong" in g or "vocaloid" in g:
+    if looks_anime(song):
         return "anime"
     if any(k in g for k in _ROCK):
         return "rock"
@@ -357,6 +358,7 @@ class HomePage(QScrollArea):
     open_library = Signal()
     song_clicked = Signal(dict)
     choose_library = Signal()
+    card_button = Signal()  # the card's notice: use the PC's folder, use the card, or choose a folder
     scan_requested = Signal()
     hero_changed = Signal(int, int)
     playlist_requested = Signal(str, dict)  # genre playlist from Encore, same as in Explorar
@@ -404,12 +406,12 @@ class HomePage(QScrollArea):
         self.lead.setWordWrap(False)  # one line, never a word alone on a second one
         self.callout = QFrame()
         self.callout.setObjectName("Callout")
-        self.callout.setMaximumWidth(620)
+        self.callout.setMaximumWidth(720)
         self.callout_text = QLabel("")
         self.callout_text.setWordWrap(True)
         self.callout_btn = QPushButton("")
         self.callout_btn.setObjectName("Primary")
-        self.callout_btn.clicked.connect(self._callout_action)
+        self.callout_btn.clicked.connect(self.card_button)
         cl = QHBoxLayout(self.callout)
         cl.setContentsMargins(16, 12, 12, 12)
         cl.addWidget(self.callout_text, 1)
@@ -599,20 +601,34 @@ class HomePage(QScrollArea):
         self.library_path = path
         self.songs = songs
         self.recent = recent or songs
-        self.callout.hide()  # the program reads the folder by itself (at start, after a save): nothing to ask
         self.rescan_btn.setVisible(False)  # moved to Biblioteca, beside the title (saves are read again by themselves)
         self.quality_btn.hide()
         self._fill()
 
     def set_scanning(self, on: bool) -> None:
-        self.callout_btn.setEnabled(not on)
         self.rescan_btn.setEnabled(not on)
         self.rescan_btn.setText(tr("Escaneando…" if on else "Reescanear biblioteca"))
-        if on and self.callout.isVisible():
-            self.callout_text.setText(tr("Escaneando a biblioteca… (só leitura)"))
 
-    def _callout_action(self) -> None:
-        (self.choose_library if not self.library_path else self.scan_requested).emit()
+    def show_card(self, on: bool, drive: str, used: bool) -> None:
+        """The console's card: in use, in the PC but not used, or the advice to insert it."""
+        if used:
+            text = tr("<b>✓ Cartão SD do Switch conectado ({0})</b><br>Tudo já fica salvo nele. Para tirar, use "
+                      "“Ejetar” no Windows.").format(drive)
+            button = tr("Usar pasta do PC")
+        elif drive:
+            text = tr("<b>Cartão SD do Switch encontrado ({0})</b><br>Você está usando a pasta do PC.").format(drive)
+            button = tr("Usar o cartão SD")
+        else:
+            text = tr("<b>Recomendado: coloque o cartão SD do Switch no PC</b><br>O programa acha as músicas e salva "
+                      "direto nele.")
+            button = tr("Escolher pasta do PC")
+        self.callout_text.setText(text)
+        self.callout_btn.setText(button)
+        self.callout_btn.setObjectName("" if used else "Primary")
+        self.callout_btn.style().unpolish(self.callout_btn)
+        self.callout_btn.style().polish(self.callout_btn)
+        self.callout.setVisible(on and not self.setup.isVisibleTo(self))  # Primeiros passos says it too
+        self.setup.show_card(on, drive if used else "")
 
     def set_group(self, key: str) -> None:
         self.group = key

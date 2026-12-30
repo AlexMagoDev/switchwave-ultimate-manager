@@ -144,6 +144,11 @@ def icon_pixmap(name: str, color: str, size: int = 20, ratio: float = 1.0, strok
     return pm
 
 
+def anime_color(theme: str) -> str:
+    """The anime's name, a little brighter than the text around it: lists and cards."""
+    return {"light": "#6D28D9", "gray": "#DCC6FF"}.get(theme, "#C4A1FF")
+
+
 def icon(name: str, color: str, size: int = 20, active: str | None = None):
     """QIcon with an optional colour for the checked/selected state."""
     from PySide6.QtGui import QGuiApplication, QIcon

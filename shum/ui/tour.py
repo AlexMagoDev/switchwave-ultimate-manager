@@ -510,6 +510,10 @@ def program_steps(win) -> list[Step]:
              menu_open, lambda: [win.nav], glow=lambda: [win.nav.pin_btn], leave=menu_leave),
         Step("Início", "Um resumo da sua biblioteca, playlists por gênero e atalhos para o que você mais usa.",
              page(win.home), lambda: list(win.home.cards.values()), nav=nav(win.home)),
+        Step("Cartão SD do Switch", "O jeito mais fácil: coloque o cartão SD do Switch no PC. O programa acha as músicas "
+             "sozinho e tudo o que você baixar ou mudar já fica salvo nele, sem copiar nada depois. Se preferir, dá "
+             "para usar uma pasta do PC e copiar para o cartão no fim.",
+             page(win.home), lambda: [win.home.callout], nav=nav(win.home)),
         Step("Biblioteca", "Aqui ficam todas as músicas que você baixou e pode usar no jogo. Os botões em cima filtram entre favoritas, sem vídeo, sem letra e outros.",
              library_page, lambda: [lib.search, lib.grid if lib.grid.isVisible() else lib.table],
              glow=lambda: list(lib.pills.buttons()), leave=library_leave, nav=nav(lib)),

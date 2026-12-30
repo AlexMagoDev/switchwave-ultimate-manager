@@ -51,7 +51,7 @@ class NavBar(QFrame):
 
         self.logo = QLabel()
         self.logo.setAlignment(Qt.AlignCenter)
-        self.logo.setAccessibleName(tr("SwitchWave — Ultimate Manager"))
+        self.logo.setAccessibleName(tr("SwitchWave — Ultimate Chart Manager"))
         self._logo_full = QPixmap(asset("img", "logo.png"))
         self._logo_icon = QPixmap(asset("img", "icon.png"))
         self.pinned = False  # the window says: open for good beside the pages, or a strip that opens under the mouse
@@ -510,7 +510,7 @@ class TaskLine(QWidget):
         self.ic.setPixmap(icon_pixmap(ic, col, 20, self.devicePixelRatioF()))
         self.ic.setToolTip(label)
         what = html.escape(t["what"])
-        if ": " in what:  # "Baixando charts: <b>Guren no Yumiya</b>"
+        if ": " in what:  # "Baixando charts: <b>Kaze no Utagoe</b>"
             head, rest = what.split(": ", 1)
             what = f"{head}: <b>{rest}</b>"
         note = t.get("note", "")
@@ -740,7 +740,7 @@ class TaskBar(QFrame):
         if clock is None or clock.what != what:
             clock = self._clock = Clock()
             clock.what = what  # (only read here: the Central's own rows teach the times, never twice)
-        left = "" if "faltam" in note or "min" in note else clock.text(val / mx if mx > 0 else 0.0)
+        left = "" if t.get("timed") or "faltam" in note or "min" in note else clock.text(val / mx if mx > 0 else 0.0, mx)
         text = " · ".join(x for x in [what.rstrip(":") + (f" — {note}" if note else "")] + extra + [left] if x)
         self.label.setText(self.label.fontMetrics().elidedText(text, Qt.ElideRight, max(200, self.label.width(), self.width() - 460)))
         self.label.setToolTip("\n".join(x["what"] + (f" — {x['note']}" if x.get("note") else "") for x in self.tasks))

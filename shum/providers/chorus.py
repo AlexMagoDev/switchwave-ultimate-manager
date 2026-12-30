@@ -10,9 +10,10 @@ request on 2026-12-02 (see SOURCES.md):
 from __future__ import annotations
 
 import re
+import time
 
 from .base import ChartResult, Provider
-from .http import RateLimiter, download, post_json
+from .http import HttpError, RateLimiter, download, post_json
 
 SEARCH_URL = "https://api.enchor.us/search"
 FILES = "https://files.enchor.us/"
@@ -74,12 +75,27 @@ class ChorusEncore(Provider):
 
     def __init__(self, per_page: int = 50):
         self.per_page = per_page
-        self.limiter = RateLimiter(1.0)  # one request per second at most
+        # the site allows 50 a minute and says how many are left (RateLimiter.note); never several at the same time
+        self.limiter = RateLimiter(0.6)
+        self._down = 0.0  # until when a busy answer is taken as it is (it was already waited for)
+
+    def _ask(self, url: str, body: dict):
+        """Busy for a moment (502, 503, 504, 429) is no answer: asked again, twice, everybody waiting meanwhile."""
+        for pause in (2, 5, 0):
+            try:
+                return post_json(url, body, self.limiter)
+            except HttpError as e:
+                if e.code not in (429, 502, 503, 504) or time.monotonic() < self._down:
+                    raise
+                if not pause:
+                    self._down = time.monotonic() + 30
+                    raise
+                self.limiter.hold(pause)
 
     def search(self, text: str, page: int = 1):
         body = {"search": text or "*", "per_page": self.per_page, "page": page, "instrument": "guitar",
                 "difficulty": None, "drumType": None, "drumsReviewed": False, "sort": None, "source": "api"}
-        doc = post_json(SEARCH_URL, body, self.limiter)
+        doc = self._ask(SEARCH_URL, body)
         if not isinstance(doc, dict) or not isinstance(doc.get("data"), list):
             raise ValueError(doc.get("error") if isinstance(doc, dict) and doc.get("error") else "resposta inesperada")
         results = [r for r in (parse_chart(c) for c in doc["data"] if isinstance(c, dict)) if r]
@@ -89,7 +105,7 @@ class ChorusEncore(Provider):
         """Filtered search (genre, artist, instrument, difficulty) -> (results, found)."""
         from ..explore import advanced_body
 
-        doc = post_json(SEARCH_URL + "/advanced", advanced_body(page=page, per_page=per_page, **filters), self.limiter)
+        doc = self._ask(SEARCH_URL + "/advanced", advanced_body(page=page, per_page=per_page, **filters))
         if not isinstance(doc, dict) or not isinstance(doc.get("data"), list):
             raise ValueError(doc.get("error") if isinstance(doc, dict) and doc.get("error") else "resposta inesperada")
         results = [r for r in (parse_chart(c) for c in doc["data"] if isinstance(c, dict)) if r]

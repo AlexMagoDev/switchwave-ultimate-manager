@@ -25,7 +25,7 @@ def language() -> str:
 _CHART_WORDS = {
     "pt": [(r"\bMúsicas\b", "Charts"), (r"\bmúsicas\b", "charts"), (r"\bMúsica\b", "Chart"), (r"\bmúsica\b", "chart")],
     "en": [(r"\bSongs\b(?! folder)", "Charts"), (r"\bsongs\b(?! folder)", "charts"), (r"\bSong\b", "Chart"),
-           (r"\bsong\b", "chart")],  # (the game's folder is really called "Songs": that name stays)
+           (r"\bsong\b(?!\.ini)", "chart")],  # (the game's folder is really called "Songs": that name stays)
     "es": [(r"\bCanciones\b", "Charts"), (r"\bcanciones\b", "charts"), (r"\bCanción\b", "Chart"),
            (r"\bcanción\b", "chart")],
 }
@@ -80,7 +80,7 @@ def _patterns(lang: str) -> list:
 
 
 def tr_live(text: str) -> str:
-    """tr() for texts made while the program runs (task titles, progress): "Procurando charts de Muse…" is found
+    """tr() for texts made while the program runs (task titles, progress): "Procurando charts de Alpha…" is found
     as "Procurando charts de {0}…", and only the fixed words change; names stay as they are. A title ending in
     ":" followed by more text ("Instalando: 3 músicas") translates its first part."""
     if not text:

@@ -401,9 +401,32 @@ def cover_bytes(url: str, name: str, artist: str, get=None, find=None, audio: st
     return b""
 
 
+def game_name(text: str, official=None) -> str:
+    """The same name in letters the game can draw: the Latin one it already has beside it, else the official one
+    (official(text) -> names, for artists), else as it sounds."""
+    from ..matching.japanese import _latin_beside, auto_romaji, has_japanese, needs_fix, to_ascii
+
+    if not needs_fix(text):
+        return text
+    latin = _latin_beside(text)
+    if not latin and official is not None:
+        for wait in (0, 2, 4):  # (a busy moment of the site: asked again)
+            time.sleep(wait)
+            try:
+                latin = next((a for a in official(text) if a.isascii()), "")
+                break
+            except Exception:  # noqa: BLE001 - offline: read by the program itself
+                continue
+    return latin or to_ascii(auto_romaji(text) if has_japanese(text) else text) or text
+
+
 def install_generated(journal, root: str, song_dir: Path, label: str, known_md5: dict[str, str],
                       simulate: bool = False, parts: str = "", source: tuple[str, str] = ("", ""),
-                      into: str = "") -> InstallResult:
+                      into: str = "", genre: str = "", anime: str = "") -> InstallResult:
+    """anime: which one the song is from, when it is known (Modo Anime, a playlist): kept in song.ini for the cards."""
+    from ..formats.songini import ANIME_KNOWN
+    from ..matching.japanese import ORIGINAL_ARTIST_KEY, ORIGINAL_NAME_KEY, needs_fix
+
     def mark(values: dict[str, str]) -> dict[str, str]:
         import datetime
 
@@ -413,6 +436,15 @@ def install_generated(journal, root: str, song_dir: Path, label: str, known_md5:
                "shum_generated_at": datetime.datetime.now().strftime("%Y-%m-%d %H:%M")}
         if source and source[0]:  # the song's real names, whatever it was saved as (cover, metadata lookups)
             out["shum_source_title"], out["shum_source_artist"] = source[0], source[1] or ""
+        if genre and values.get("genre", "").strip().lower() in ("", "unknown", "unknown genre"):
+            out["genre"] = genre
+        if anime:
+            out[ANIME_KNOWN] = anime
+            if (out.get("genre") or values.get("genre", "")).strip().lower() in ("", "unknown", "unknown genre"):
+                out["genre"] = "Anime"
+        for key, kept in (("name", ORIGINAL_NAME_KEY), ("artist", ORIGINAL_ARTIST_KEY)):
+            if needs_fix(values.get(key, "")):  # letters the game draws as "?"
+                out[key], out[kept] = game_name(values[key]), values[key]
         return out
 
     # copy-free: install_staged reads the folder and writes the files through the journal

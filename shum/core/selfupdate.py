@@ -110,6 +110,7 @@ def finish(install: str, pid: str, restart: str = "1") -> int:
     dest = Path(install).resolve()
     if not (dest / "SwitchWave.exe").is_file() or src == dest:
         return 1  # only over a SwitchWave folder, never anywhere else
+    failed = False
     _wait_closed(int(pid))
     for attempt in range(30):  # a file still held for a moment (antivirus, the old window closing): again
         try:
@@ -118,10 +119,10 @@ def finish(install: str, pid: str, restart: str = "1") -> int:
         except OSError:
             time.sleep(1)
     else:
-        return 1
+        restart, failed = "1", True  # could not finish: the program opens again anyway, and offers the update later
     if restart == "1":
         subprocess.Popen([str(dest / "SwitchWave.exe")], cwd=str(dest), creationflags=0x00000008, close_fds=True)
-    return 0
+    return 1 if failed else 0
 
 
 def clean_leftovers() -> None:

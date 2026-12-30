@@ -78,7 +78,12 @@ def task_kind(what: str) -> tuple[str, str, str]:
 
 
 # a first guess (seconds) for a task never seen before; after that the program uses how long it really took
-FIRST_GUESS = {"Download": 90, "Conversão": 180, "IA": 600, "Tarefa": 60}
+FIRST_GUESS = {"Download": 30, "Conversão": 90, "IA": 300, "Tarefa": 15}
+QUICK = ("procur", "pesquis", "conferindo", "lendo", "abrindo", "montando", "busc", "charts", "letra")  # a few seconds
+
+
+def first_guess(what: str) -> float:
+    return 5.0 if task_family(what).startswith(QUICK) else FIRST_GUESS.get(task_kind(what)[0], 15)
 
 
 def task_family(what: str) -> str:
@@ -86,6 +91,9 @@ def task_family(what: str) -> str:
     import re
 
     w = re.sub(r"\(.*?\)|\d+", "", what.split(":")[0]).strip(" .…").lower()
+    # the name of the anime or song is not the kind of task: with it, nothing learnt was ever used again
+    w = re.sub(r"^(procurando (?:as músicas|as charts|outra chart|versões dubladas)|charts|conferindo o áudio) de\b.*$",
+               r"\1", w)
     return w or "tarefa"
 
 
@@ -126,39 +134,65 @@ class TaskTimes:
 class Clock:
     """The time left of one task, always going down: the real pace when the task tells how far it is, else how
     long the same kind of task took before on this PC (TaskTimes), else a first guess. A sooner end is followed at
-    once, a slightly later one is ignored, and when the time runs out before the task ends a new countdown starts
-    (never frozen, never counting up). Used by the Central's rows and by each tab's progress line."""
+    once; with a later one the same countdown runs slower. It never counts up. Used by the Central's rows and by each tab's progress line."""
 
     def __init__(self):
         self.started = time.monotonic()
-        self.end: float | None = None
+        self.left: float | None = None  # what was said last, at self.seen
+        self.seen = self.started
         self.what = ""
+        self.count = 0  # how many items the task has, when it tells
 
     def restart(self, what: str) -> None:
         self.finished()
-        self.started, self.end, self.what = time.monotonic(), None, what
+        self.started, self.left, self.what = time.monotonic(), None, what
+        self.seen = self.started
+        self.count = 0
 
     def finished(self) -> None:
         """The task ended: how long it took teaches the next countdown of its kind."""
         took = time.monotonic() - self.started
-        if self.what and took > 3:
-            TaskTimes.add(task_family(self.what), took)
+        if self.what and took > 0.2:  # the quick ones too: a search of 2 s was still announced as minutes
+            family = task_family(self.what)
+            if self.count > 1:
+                TaskTimes.add(family + " (cada)", took / self.count)
+            else:
+                TaskTimes.add(family, took)
         self.what = ""
 
-    def text(self, frac: float = 0.0) -> str:
+    def text(self, frac: float = 0.0, count: int = 0) -> str:
+        """frac: how far it is (0: it does not tell); count: how many items it has."""
+        self.count = max(self.count, count)
         now = time.monotonic()
         elapsed = now - self.started
-        total = elapsed / frac if frac >= 0.02 and elapsed > 3 else \
-            TaskTimes.get(task_family(self.what)) or FIRST_GUESS.get(task_kind(self.what)[0], 60)
-        want = now + max(0.0, total - elapsed)
-        end = self.end
-        if end is None or want < end or want > end + max(60.0, (end - now) * 0.5):
-            end = want
-        if end - now < 5:  # slower than thought
-            end = now + max(20.0, elapsed * 0.2)
-        self.end = end
-        m, s = divmod(int(end - now), 60)
+        known, want = self._expected(), 0.0
+        if frac >= 0.02 and elapsed > 3:
+            # the real pace counts more the further it is: the quick items often come first, and a pace taken from
+            # them alone promised a few seconds and then grew
+            pace = elapsed / frac
+            rest = 1 - frac
+            if task_family(self.what).startswith("procurando"):
+                rest **= 0.5  # the songs left for the end are the ones hard to find: each takes longer
+            want = (pace * frac + known * (1 - frac) if self.count > 1 else pace) * rest
+        else:
+            want = max(0.0, known - elapsed)
+        if self.left is None or want < self.left:
+            self.left = want
+        else:  # later than it was said: the countdown runs slower instead of going back up
+            step = now - self.seen
+            self.left = max(0.0, self.left - step * max(0.15, min(1.0, self.left / want if want else 1.0)))
+        self.seen = now
+        if self.left < 1:
+            return tr("Tempo estimado: {0}").format(tr("terminando…"))
+        m, s = divmod(int(self.left), 60)
         return tr("Tempo estimado: {0}").format(tr("faltam {0}").format(f"{m} min {s:02d} s" if m else f"{s} s"))
+
+    def _expected(self) -> float:
+        family = task_family(self.what)
+        each = TaskTimes.get(family + " (cada)") if self.count > 1 else 0.0
+        if not each and self.count > 1 and family.startswith("procurando"):
+            each = 1.2  # songs looked for in the charts' site, the first time on this PC
+        return each * self.count or TaskTimes.get(family) or first_guess(self.what)
 
 
 class EtaLabel(QLabel):
@@ -189,7 +223,7 @@ class EtaLabel(QLabel):
             self.clock.restart(busy)
         span = bar.maximum() - bar.minimum()
         frac = (bar.value() - bar.minimum()) / span if span > 0 else 0.0
-        self.setText(self.clock.text(frac))
+        self.setText(self.clock.text(frac, max(0, span)))
         self.setVisible(True)
 
 
@@ -241,7 +275,9 @@ class TaskRow(QFrame):
         if not str(self.key).startswith("queued"):
             self.clock.finished()
 
-    def show_task(self, what: str, value: int, maximum: int, cancellable: bool, note: str = "") -> None:
+    def show_task(self, what: str, value: int, maximum: int, cancellable: bool, note: str = "",
+                  timed: bool = False) -> None:
+        """timed: the note already tells the time left (one countdown only, never two)."""
         if self.clock.what != what:  # a new task (or the next one in the same place): a new clock
             if str(self.key).startswith("queued"):
                 self.clock = Clock()  # waiting its turn: no time is learnt from it
@@ -256,7 +292,7 @@ class TaskRow(QFrame):
         self.kind.hide()  # a lone "IA" beside Cancelar said nothing: the type is the icon (and its tip)
         self.icon.setToolTip(tr_live(label))
         self.what.setText(tr_live(what))
-        estimate, note = "Tempo estimado" in note, tr_live(note)
+        estimate, note = timed or "Tempo estimado" in note, tr_live(note)
         self.cancel_btn.setVisible(cancellable)
         waiting = str(getattr(self, "key", "")).startswith("queued")
         self.bar.setVisible(not waiting)  # waiting its turn: no moving bar, it is not running yet
@@ -269,7 +305,7 @@ class TaskRow(QFrame):
             self.bar.setValue(int(frac * 1000))
             self.pct.setText(f"{int(frac * 100)}%")
             self.pct.setToolTip(tr('{0} de {1}').format(value, maximum))
-            self.eta.setText(f"{self.clock.text(frac)} · {tr('{0} de {1}').format(value, maximum)}")
+            self.eta.setText(f"{self.clock.text(frac, maximum)} · {tr('{0} de {1}').format(value, maximum)}")
         else:  # no known total: indeterminate, no invented number
             self.bar.setRange(0, 0)
             self.pct.setText("")
@@ -278,7 +314,7 @@ class TaskRow(QFrame):
             # "(1 de 2)" in the note: that much is done; otherwise how long this kind of task took before
             m = re.search(r"\((\d+) (?:de|of) (\d+)\)", note)
             frac = (int(m.group(1)) - 1) / int(m.group(2)) if m and int(m.group(2)) else 0.0
-            left = self.clock.text(frac)
+            left = self.clock.text(frac, maximum)
             self.eta.setText(note if estimate else f"{note} · {left}" if note else left)  # always a countdown
 
 
@@ -387,7 +423,7 @@ class TasksPage(QWidget):
                 row.cancel.connect(self.cancel_requested)
                 self.rows[t["key"]] = row
                 self.live_lay.insertWidget(self.live_lay.count() - 1, row)
-            row.show_task(t["what"], t["value"], t["maximum"], t["cancellable"], t.get("note", ""))
+            row.show_task(t["what"], t["value"], t["maximum"], t["cancellable"], t.get("note", ""), t.get("timed", False))
         self.running.setVisible(not tasks)
         self._titles(len(tasks))
 

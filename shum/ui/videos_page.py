@@ -19,7 +19,7 @@ from PySide6.QtWidgets import (
 )
 
 from ..core.paths import format_size
-from ..matching.normalize import fold
+from ..matching.normalize import fold, found_in
 from ..media.ffmpeg import probe
 from ..media.encode import DEFAULT_PRESET, PRESETS, estimate_bytes, preset
 from ..media.video_search import KINDS
@@ -27,10 +27,11 @@ from .design import icon, tc
 from .song_card import PANEL_W
 from .song_cell import SongCell, mark_row, play_key
 from .theme import color
-from .widgets import ChipBar, FlowLayout, toggle_section, sortable
+from .widgets import ChipBar, FlowLayout, sortable, tick_item, toggle_section
 from .yt_preview import YoutubePreview
 
-COLUMNS = ("Título", "Artista", "Duração", "Vídeo atual", "Qualidade", "Situação", "")
+COLUMNS = ("Título", "Artista", "Duração", "Vídeo atual", "Qualidade", "Situação", "", "")
+CHECK = 7  # the ticks: after ▶ in the data, shown first
 PLAY = 6  # the play button: last in the data, shown first (the other column numbers stay as they were)
 STATE = 5  # the "Situação" column
 
@@ -134,7 +135,7 @@ class VideosPage(QWidget):
         self.filter = QComboBox()
         for label, code in FILTERS:
             self.filter.addItem(tr_live(label), code)
-        self.search = QLineEdit(placeholderText=tr("Buscar em todas: título ou artista…"))
+        self.search = QLineEdit(placeholderText=tr("Buscar em todas: título, artista ou anime…"))
         self.search.setClearButtonEnabled(True)
         self.filter.currentIndexChanged.connect(self.fill)
         self.search.textChanged.connect(self.fill)
@@ -255,8 +256,9 @@ class VideosPage(QWidget):
 
         fixed_lead(self.table, (PLAY,))  # the ▶ before the title: never resized
         self.table.setColumnWidth(STATE, 140)
-        from .widgets import FitColumns
+        from .widgets import FitColumns, check_column
 
+        check_column(self.table, CHECK, lambda: self.mark_all_btn.click())
         # Título, Artista and Situação share the width: no sideways bar on any screen (narrow: Duração hides first)
         self._fit = FitColumns(self.table, {0: 3, 1: 2, STATE: 2}, minimum=80, drop=(2, 4))
         self.table.itemSelectionChanged.connect(self._show_details)
@@ -529,7 +531,7 @@ class VideosPage(QWidget):
         self.fill()
 
     def _item_changed(self, it) -> None:
-        if it.column() != 0 or it.row() >= len(self.rows):
+        if it.column() != CHECK or it.row() >= len(self.rows):
             return
         f = self.rows[it.row()]["folder"]
         (self.marked.add if it.checkState() == Qt.Checked else self.marked.discard)(f)
@@ -549,13 +551,15 @@ class VideosPage(QWidget):
             st, _ = video_state(s, self.large_bytes)
             if code != "all" and st != code and not words:  # a name typed: searched in every song
                 continue
-            hay = fold(" ".join((s["name"], s["artist"], s.get("original_name", ""), s.get("original_artist", ""))))
-            if all(w in hay for w in words):
+            hay = fold(" ".join((s["name"], s["artist"], s.get("original_name", ""), s.get("original_artist", ""),
+                                 s.get("_anime_search", ""))))
+            if not words or found_in(self.search.text(), hay):
                 keep.append(s)
         if words:  # the closest first: exactly as typed, then as a whole word, then starting with it
             from ..matching.normalize import closeness
 
-            keep.sort(key=lambda s: closeness(self.search.text(), (s["name"] or s["folder_name"], s["artist"])))
+            keep.sort(key=lambda s: closeness(self.search.text(), (s["name"] or s["folder_name"], s["artist"],
+                                                                     s.get("_anime_search", ""))))
         selected = {r["folder"] for r in self.selected()}
         self.rows = keep
         old = self.table.blockSignals(True)
@@ -567,13 +571,11 @@ class VideosPage(QWidget):
             ms = s.get("length_ms") or 0
             vals = [s["name"] or s["folder_name"], s["artist"], f"{ms // 60000}:{ms // 1000 % 60:02d}" if ms else "",
                     f"{format_size(s['video_size'])}" if s.get("video_file") else "—", self._quality(s), tr_live(msg) if msg else tr(label)]
+            self.table.setItem(row, CHECK, tick_item(s["folder"] in self.marked))
             for col, v in enumerate(vals):
                 it = QTableWidgetItem(v)
                 if col in (2, 3):
                     it.setTextAlignment(Qt.AlignLeft | Qt.AlignVCenter)
-                if col == 0:
-                    it.setFlags(it.flags() | Qt.ItemIsUserCheckable)
-                    it.setCheckState(Qt.Checked if s["folder"] in self.marked else Qt.Unchecked)
                 if col == STATE:
                     c = "ok" if st == "has" and not msg else "aviso" if st == "fix" else "muted"
                     if msg.startswith("Falhou") or msg.startswith("Não aplicado"):

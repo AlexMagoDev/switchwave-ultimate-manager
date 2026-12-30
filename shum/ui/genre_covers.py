@@ -15,6 +15,43 @@ from ..core.config import app_data_dir
 from ..explore import GENRES
 
 DAY = 24 * 3600
+# a first picture for each genre, by its address: with no search before, they all come at once the first time
+ART = "https://files.enchor.us/{0}.jpg"
+FIRST = {
+    "rock": "c658bd5b73c530481de2db028d394dec",
+    "metal": "23b641c1c0b96f648ba014666cbb5b98",
+    "pop": "6d69fd1b440c180fb67dc1dc1f6edfe6",
+    "anime": "8bfe8091bfe06dc2643ea6dbe64c224c",
+    "punk": "f5cf5b28ef4d133f7fd7dcc947b7b046",
+    "alternative": "d7b54bbf36172045f3fdec3d775e8bf1",
+    "indie": "2c400d0f2110584e3e32d5124f2f79f4",
+    "electronic": "b12c3d66f8d27f705456d2574352e2e3",
+    "game": "82fc0f3573802f97af3c941fea1a94ce",
+    "j-rock": "a692eb673154ef52f23c8400773d9335",
+    "hard rock": "85403e2baf2b12fb6d7bd48bf7ba8d96",
+    "classic rock": "7edb0c7390719848c86cc259c39959da",
+    "progressive": "1d83ec9835e2fbdc44a98115cf7c9b4c",
+    "metalcore": "e435ef058a5df72d03fef16968833f0d",
+    "death metal": "d81801904d03773d3b2399fd07dbed43",
+    "power metal": "c10aed825f9833988fe5bd60b388c604",
+    "nu metal": "59c42ca80e70b06c3b17ee75b66171cf",
+    "hardcore": "8e9045b076c44a22076a076c68c0c969",
+    "post-hardcore": "c84a45d9d4620a1f31d2dbd6383b4b1e",
+    "emo": "eeb78836946cf1765b7acdbe79f49a67",
+    "grunge": "941677b7b0d71a31d015c65285b5b610",
+    "math rock": "9a822a04fcc4a37aecd8edbbf20b9599",
+    "ska": "bc5a0dc1bb53c55c4ddc36652465debf",
+    "funk": "1602993a9cdb8b1ebaf0ca9f9e70ae26",
+    "jazz": "41eb469c037379d38f52ac8ad892e7f0",
+    "blues": "e2dfcf50d0aa61ea6daa2580eeaf120f",
+    "hip hop": "62b97cbf7ba100c21545861483322aab",
+    "country": "f5bae35e5013d4637fbfdc81346d2950",
+    "folk": "8742d53bf848cf10a1e58c950f35dc8f",
+    "j-pop": "e130f54252d4c362008d2a13d0d3c69b",
+    "k-pop": "e7be74926fe65b78bc87375362766ef7",
+    "synthwave": "afea1426ef234b7d6cf5fbf1aba5bc0f",
+    "reggae": "c02b507546d77a1f9eb2e25381f63006",
+}
 
 
 def cover_file(genre: str):
@@ -22,8 +59,10 @@ def cover_file(genre: str):
 
 
 class GenreCovers(QObject):
-    """Loads once per run in a background thread; buttons registered with add() get the cover as icon."""
+    """Loads once per run in the background; buttons registered with add() get the cover as icon. The missing ones
+    first, together; the ones older than a day are then looked for again, one by one (one request a second)."""
     ready = Signal(str)
+    wait = 5.0  # seconds before the daily search
 
     def __init__(self):
         super().__init__()
@@ -44,20 +83,39 @@ class GenreCovers(QObject):
     def _load(self, provider) -> None:
         from ..providers.http import get_bytes
 
+        def first(genre: str) -> None:
+            try:
+                self._save(genre, get_bytes(ART.format(FIRST[genre]), max_bytes=2 * 1024 * 1024))
+            except Exception:  # noqa: BLE001 - the search below looks for another one
+                pass
+
+        missing = [g for _, g in GENRES if g in FIRST and not cover_file(g).exists()]
+        if missing:
+            from concurrent.futures import ThreadPoolExecutor
+
+            with ThreadPoolExecutor(6) as pool:
+                list(pool.map(first, missing))
+        time.sleep(self.wait)  # the program is still opening
         for _, genre in GENRES:
             f = cover_file(genre)
             if f.exists() and time.time() - f.stat().st_mtime < DAY:
                 continue
             try:
-                results, _ = provider.advanced(1, 5, genre=genre)
-                art = next((r.art_url for r in results if r.art_url), "")
-                if art:
-                    data = get_bytes(art, provider.limiter, max_bytes=2 * 1024 * 1024)
-                    f.parent.mkdir(parents=True, exist_ok=True)
-                    f.write_bytes(data)
-                    self.ready.emit(genre)
+                results, _ = provider.advanced(1, 20, genre=genre)
             except Exception:  # noqa: BLE001 - a missing cover only leaves the text button
                 continue
+            for art in list(dict.fromkeys(r.art_url for r in results if r.art_url))[:4]:  # one too big: the next one
+                try:
+                    self._save(genre, get_bytes(art, provider.limiter, max_bytes=2 * 1024 * 1024))
+                    break
+                except Exception:  # noqa: BLE001
+                    continue
+
+    def _save(self, genre: str, data: bytes) -> None:
+        f = cover_file(genre)
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_bytes(data)
+        self.ready.emit(genre)
 
     def _apply(self, genre: str) -> None:
         f = cover_file(genre)

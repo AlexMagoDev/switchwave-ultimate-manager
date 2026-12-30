@@ -12,22 +12,24 @@ from PySide6.QtCore import QAbstractTableModel, QModelIndex, QRectF, QSize, QSor
 from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtWidgets import (
     QAbstractItemView, QButtonGroup, QComboBox, QFrame, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QListView,
-    QMenu, QProgressBar, QPushButton, QSplitter, QStackedWidget, QStyle, QStyledItemDelegate, QTableView,
-    QTextBrowser, QVBoxLayout, QWidget,
+    QMenu, QProgressBar, QPushButton, QSplitter, QStackedLayout, QStackedWidget, QStyle, QStyledItemDelegate,
+    QTableView, QTextBrowser, QVBoxLayout, QWidget,
 )
 
 from .design import HEART, HEART_ON
 from ..core.paths import format_size
 from ..formats.summary import DIFF_LETTERS
 from ..library.issues import ISSUES, SEVERITY_ORDER
-from ..matching.normalize import fold
-from .design import icon, icon_pixmap, tc
+from ..matching.normalize import fold, found_in
+from ..formats.songini import ANIME_KEY, ANIME_KNOWN
+from .design import anime_color, icon, icon_pixmap, tc
 from .song_card import PANEL_W, CardBox, SongCard, info_from_song
 from .widgets import FlowLayout, MultiCombo, over_text, video_button
 from .home_page import GROUPS, CoverCache, cover_path, genre_group
 from .theme import color
 
-COLUMNS = ("", "", "Título", "Artista", "Álbum / Anime", "Duração", "Status", "Dificuldades", "Tamanho", "Ano")
+COLUMNS = ("", "", "Título", "Artista", "Álbum", "Duração", "Status", "Dificuldades", "Tamanho", "Ano",
+           "Anime")
 DIFF_COLORS = {"E": "success", "M": "warning", "H": "error", "X": "violet"}
 SEV_LABEL = Shown({"erro": "Erro", "aviso": "Atenção", "info": "OK", "": "OK"})
 
@@ -54,21 +56,60 @@ class SongModel(QAbstractTableModel):
         self.dataChanged.emit(self.index(row, 0), self.index(row, 0))
         return self.is_fav(s)
 
+    anime: set[str] = frozenset()  # folders of the anime charts
+    names: dict[str, str] = {}  # folder → its anime ("": nobody knows; missing: never asked)
+    other_names = staticmethod(lambda anime: [])  # set by the window: the anime's names in other languages
+    known = None  # set by the window: what was answered before about a chart (naming.AnimeNamer.known)
+
+    def _anime_names(self) -> dict[str, str]:
+        from ..anime.naming import from_siblings
+
+        out, mine = {}, [s for s in self.songs if s["folder"] in self.anime]
+        for s in self.songs:
+            ini = s.get("ini_values") or {}
+            name = ini.get(ANIME_KEY) or ini.get(ANIME_KNOWN)
+            if not name and self.known is not None and s["folder"] in self.anime:
+                name = self.known(s["name"], s["artist"], s.get("album", ""))
+            if name is not None:
+                out[s["folder"]] = name
+        out.update(from_siblings(mine, out))
+        return out
+
     def set_songs(self, songs: list[dict]) -> None:
+        from ..library.anime import anime_folders
+
         self.beginResetModel()
         self.songs = songs
+        self.anime = anime_folders(songs)
+        self.names = self._anime_names()
+        other: dict[str, str] = {}
         for s in songs:
+            s["_anime_name"] = name = self.names.get(s["folder"], "")
+            if name and name not in other:
+                other[name] = " ".join((name, *self.other_names(name)))
+            s["_anime_search"] = other.get(name, "")  # (the other tabs search by it too)
             try:  # "Data de adição": when the folder was created (editing a song does not change it)
                 st = os.stat(s["folder"])
                 s["_added"] = getattr(st, "st_birthtime", st.st_ctime)
             except (OSError, KeyError):
                 s["_added"] = 0.0
             s["_search"] = fold(" ".join((s["name"], s["artist"], s.get("original_name", ""),
-                                          s.get("original_artist", ""), s["album"], s["folder_name"], s["charter"])))
+                                          s.get("original_artist", ""), s["album"], s["folder_name"], s["charter"],
+                                          s["_anime_search"])))
             s["_codes"] = {i["code"] for i in s["issues"]}
             s["_worst"] = _worst(s)
         self._covers.clear()
         self.endResetModel()
+
+    def learn(self, folder: str, name: str) -> None:
+        """The anime of a chart, found just now: shown in its column and searched by."""
+        self.names[folder] = name
+        r = next((i for i, s in enumerate(self.songs) if s["folder"] == folder), -1)
+        if name and r >= 0:
+            self.songs[r]["_anime_name"] = name
+            self.songs[r]["_anime_search"] = " ".join((name, *self.other_names(name)))
+            self.songs[r]["_search"] += " " + fold(self.songs[r]["_anime_search"])
+            self.dataChanged.emit(self.index(r, 0), self.index(r, len(COLUMNS) - 1))
 
     def rowCount(self, parent=QModelIndex()):
         return 0 if parent.isValid() else len(self.songs)
@@ -107,9 +148,12 @@ class SongModel(QAbstractTableModel):
         if role == Qt.DecorationRole and c == 5 and s["length_ms"]:
             return icon_pixmap("clock", tc(self.theme, "text2"), 14)
         if role == Qt.UserRole:  # sort key
+            name = self.names.get(s["folder"], "").lower()
             return [int(self.is_fav(s)), s.get("_added", 0.0), s["name"].lower(), s["artist"].lower(),
                     s["album"].lower(), s["length_ms"], SEVERITY_ORDER.get(s["_worst"], 3), len(s["guitar_diffs"]),
-                    s["total_size"], s["year"]][c]
+                    s["total_size"], s["year"],
+                    # by anime: the named ones, then the anime with no name yet, then the rest
+                    f"{0 if name else 1 if s["folder"] in self.anime else 2} {name} {s["artist"].lower()}"][c]
         if role == Qt.UserRole + 1:
             return s
         if role == Qt.ToolTipRole:
@@ -123,6 +167,8 @@ class SongModel(QAbstractTableModel):
             if c == 7:
                 return "Guitarra: " + (", ".join({"E": "Easy", "M": "Medium", "H": "Hard", "X": "Expert"}[ch]
                                                  for ch in DIFF_LETTERS if ch in s["guitar_diffs"]) or "nenhuma")
+        if c == 10 and role == Qt.ForegroundRole:
+            return QColor(anime_color(self.theme))
         if role == Qt.TextAlignmentRole and c in (5, 8, 9):
             return int(Qt.AlignVCenter | Qt.AlignLeft)
         if role != Qt.DisplayRole:
@@ -133,6 +179,8 @@ class SongModel(QAbstractTableModel):
             return s["artist"]
         if c == 4:
             return s["album"]
+        if c == 10:
+            return self.names.get(s["folder"]) or ("—" if s["folder"] in self.anime else "")
         if c == 5:
             ms = s["length_ms"]
             return f"{ms // 60000}:{ms // 1000 % 60:02d}" if ms else "—"
@@ -144,12 +192,13 @@ class SongModel(QAbstractTableModel):
 
 
 PILLS = [("", "Todas"), ("fav", "Favoritas"), ("wish", "Favoritos não instalados"), ("novideo", "Sem vídeo"),
-         ("nolyrics", "Sem letra")]
+         ("nolyrics", "Sem letra"), ("anime", "Anime")]
 
 
 def pill_ok(pill: str, s: dict, model) -> bool:
     return pill != "wish" and (not pill or (pill == "fav" and model.is_fav(s)) or (pill == "novideo" and not s["video_file"])
-            or (pill == "nolyrics" and not s["lyric_count"]))
+            or (pill == "nolyrics" and not s["lyric_count"])
+            or (pill == "anime" and s["folder"] in model.anime))
 
 
 def _many(v) -> frozenset:
@@ -169,6 +218,8 @@ class SongFilter(QSortFilterProxyModel):
 
     def set_filter(self, text: str, code: str, group: str = "", artist: str = "", diff: str = "",
                    pill: str = "") -> None:
+        before = self.text
+
         def put():
             self.text, self.code, self.group = fold(text.strip()), code, group
             self.artist, self.diff, self.pill = artist, diff, pill
@@ -180,15 +231,15 @@ class SongFilter(QSortFilterProxyModel):
         else:
             put()
             self.invalidateRowsFilter()
-        if self.sortColumn() >= 0:
-            self.sort(self.sortColumn(), self.sortOrder())  # a search: the closest songs first (lessThan)
+        if self.sortColumn() >= 0 and self.text != before:
+            self.invalidate()  # a search: the closest songs first (lessThan). sort() does nothing for the same column
 
     def lessThan(self, left, right):  # noqa: N802 (Qt API)
         if self.text:  # searching: exactly as typed, then as a whole word, then starting with it; then the order
             from ..matching.normalize import closeness
 
             songs = self.sourceModel().songs
-            a, b = (closeness(self.text, (s["name"] or s.get("folder_name", ""), s["artist"]))
+            a, b = (closeness(self.text, (s["name"] or s.get("folder_name", ""), s["artist"], s.get("_anime_search", "")))
                     for s in (songs[left.row()], songs[right.row()]))
             if a != b:
                 return (a > b) if self.sortOrder() == Qt.DescendingOrder else (a < b)
@@ -209,7 +260,7 @@ class SongFilter(QSortFilterProxyModel):
             return False
         if self.group and genre_group(s) not in _many(self.group):
             return False
-        return all(w in s["_search"] for w in self.text.split()) if self.text else True
+        return found_in(self.text, s["_search"]) if self.text else True
 
 
 def draw_play(p: QPainter, cx: float, cy: float, d: float, strong: bool, ratio: float = 1.0) -> None:
@@ -438,6 +489,7 @@ class LibraryPage(QWidget):
     scan_requested = Signal()
     edit_requested = Signal(dict)
     titlefix_requested = Signal(list)
+    animelast_requested = Signal(list)
     lyrics_requested = Signal(list)
     bulk_open = Signal(str, list)  # Ações em massa: (videos | lyrics | fill | compress, songs) → that tab, ticked
     selection_changed = Signal(int)
@@ -455,7 +507,7 @@ class LibraryPage(QWidget):
     delete_requested = Signal(dict)  # Excluir chart (after a double confirmation)
     compress_requested = Signal(list)  # songs: make their videos smaller (bulk)
 
-    SORTS = [("Data de adição", 1), ("Artista", 3), ("Título", 2), ("Álbum / Anime", 4), ("Duração", 5),
+    SORTS = [("Data de adição", 1), ("Artista", 3), ("Título", 2), ("Álbum", 4), ("Anime", 10), ("Duração", 5),
              ("Situação", 6), ("Favoritas", 0), ("Tamanho", 8), ("Ano", 9)]
     DESC_FIRST = (0, 1, 8)  # newest, favourites and biggest first
 
@@ -474,7 +526,7 @@ class LibraryPage(QWidget):
         self.counter = QLabel("")
         self.counter.setStyleSheet(f"background: {tc(theme, 'surface2')}; border: 1px solid {tc(theme, 'border')};"
                                    f" border-radius: 12px; padding: 3px 12px; color: {tc(theme, 'text2')};")
-        self.search = QLineEdit(placeholderText=tr("Pesquisar por título, artista, álbum, charter ou pasta…"))
+        self.search = QLineEdit(placeholderText=tr("Pesquisar por título, artista, anime, álbum, charter ou pasta…"))
         self.search.setClearButtonEnabled(True)
         self.search.addAction(icon("search", tc(theme, "text2"), 16), QLineEdit.LeadingPosition)
         self.filter = MultiCombo()
@@ -554,10 +606,6 @@ class LibraryPage(QWidget):
         self.grid_btn.clicked.connect(lambda: self.set_view("grid"))
         self.list_btn.clicked.connect(lambda: self.set_view("list"))
 
-        self.fix_btn = QPushButton(tr("Corrigir títulos para o jogo"))
-        self.fix_btn.setToolTip(tr("Romaji para títulos em japonês, que o jogo mostraria como '?'. "
-                                "Usa as músicas selecionadas, ou todas as que precisam se nenhuma estiver selecionada."))
-        self.fix_btn.clicked.connect(self._title_fix)
         self.lyrics_btn = QPushButton(tr("Adicionar letras"))
         self.lyrics_btn.setToolTip(tr("Procura a letra sincronizada no LRCLIB e grava no chart (em romaji quando é japonês\n"
                                    "ou chinês). Usa as selecionadas, ou todas sem letra se nenhuma estiver selecionada.\n"
@@ -585,7 +633,7 @@ class LibraryPage(QWidget):
         h.setDefaultAlignment(Qt.AlignLeft | Qt.AlignVCenter)  # titles right above their column
         h.setSectionResizeMode(QHeaderView.Interactive)
         h.setMinimumSectionSize(36)
-        for col, w in enumerate((38, 80, 220, 160, 170, 74, 150, 96, 80, 55)):
+        for col, w in enumerate((38, 80, 220, 160, 170, 74, 150, 96, 80, 55, 150)):
             self.table.setColumnWidth(col, w)
         h.setSortIndicatorShown(True)  # click a title to sort A→Z / Z→A (the arrow shows which)
         from .widgets import FitColumns, _SortHints
@@ -597,7 +645,8 @@ class LibraryPage(QWidget):
         h.sortIndicatorChanged.connect(lambda col, _o: h.setSortIndicatorShown(col not in (0, 1)))
         h.setSortIndicatorShown(h.sortIndicatorSection() not in (0, 1))
         # Título, Artista and Álbum share what is left: every column in sight, no sideways bar (until dragged)
-        self._fit = FitColumns(self.table, {2: 3, 3: 2, 4: 2}, minimum=90)
+        self._fit = FitColumns(self.table, {2: 3, 3: 2, 4: 2, 10: 2}, minimum=90, drop=(4,))
+        h.moveSection(10, 5)  # Anime right after Álbum
         self.table.setColumnHidden(8, True)  # Tamanho and Ano: still sortable, shown in the details
         self.table.setColumnHidden(9, True)
         self.table.setItemDelegate(ListDelegate(theme, self.table))
@@ -683,7 +732,7 @@ class LibraryPage(QWidget):
             b.hide()
         self.side.hide()
 
-        split = QSplitter()
+        split = self.split = QSplitter()
         split.setChildrenCollapsible(False)
         split.addWidget(self.views)
         split.addWidget(self.side)
@@ -696,8 +745,7 @@ class LibraryPage(QWidget):
         from PySide6.QtWidgets import QMenu
 
         self.bulk_btn = QPushButton(tr("Ações em massa"))
-        self.bulk_btn.setObjectName("Primary")
-        self.bulk_btn.setIcon(icon("sparkles", "#FFFFFF", 16))
+        self.bulk_btn.setIcon(icon("sparkles", tc(theme, "text"), 16))
         self.bulk_btn.setToolTip(tr("Para as músicas selecionadas (duas ou mais) ou, sem seleção, todas as que os "
                                  "filtros mostram."))
         self.bulk_menu = QMenu(self.bulk_btn)
@@ -711,23 +759,29 @@ class LibraryPage(QWidget):
         self.filters_btn.setCheckable(True)
         self.filters_btn.setToolTip(tr("Gênero, artista e dificuldade"))
         tools.addWidget(self.filters_btn)
-        tools.addWidget(self.fix_btn)
+        tools.addWidget(self.bulk_btn)  # here, the pills below have room for one line
         tools.addWidget(self.lyrics_btn)
-        self.fix_btn.hide()  # both live in "Ações em massa" now: fewer buttons on screen
-        self.lyrics_btn.hide()
+        self.lyrics_btn.hide()  # lives in "Ações em massa" now: fewer buttons on screen
         tools.addWidget(self.bar)
         tools.addWidget(self.cancel_btn)
         # the quick views as pills, and on the same line the bulk actions, saying what they act on
         self.filters_row = QWidget()
         pr = QHBoxLayout(self.filters_row)
         pr.setContentsMargins(0, 0, 0, 0)
+        pr.setSpacing(16)
         pills = QWidget()
-        fr = FlowLayout(pills)  # wraps in narrow windows instead of cutting the labels
-        fr.setContentsMargins(0, 0, 0, 0)
+        fr = FlowLayout(pills, 10)  # wraps in narrow windows instead of cutting the labels
+        pills.setContentsMargins(0, 3, 0, 0)  # level with the middle of the taller button beside them
         for b in self.pill_btns.values():
             fr.addWidget(b)
         pr.addWidget(pills, 1)
-        pr.addWidget(self.bulk_btn, 0, Qt.AlignTop)
+        # its own button, not an item of that menu: people have to find it. It also makes Japanese titles readable
+        self.anime_btn = QPushButton(tr("Juntar animes no fim da lista"))
+        self.anime_btn.setObjectName("Primary")
+        self.anime_btn.setIcon(icon("list-music", "#FFFFFF", 16))
+        self.anime_btn.setToolTip(tr("No jogo, os animes saem do meio das outras e ficam todos juntos no fim da lista."))
+        self.anime_btn.clicked.connect(lambda: self._anime_last())
+        pr.insertWidget(0, self.anime_btn, 0, Qt.AlignTop)  # first of the line, before the pills
         self.more_filters = QWidget()  # opened by "Filtros"
         mf = QHBoxLayout(self.more_filters)
         mf.setContentsMargins(0, 0, 0, 0)
@@ -745,7 +799,11 @@ class LibraryPage(QWidget):
         self.more_filters.hide()
         self.filters_btn.toggled.connect(self.more_filters.setVisible)
 
-        lay = QVBoxLayout(self)
+        self.body = QWidget()
+        self.anime_view: QWidget | None = None  # "Juntar animes…" open in place of the list
+        self.pages = QStackedLayout(self)
+        self.pages.addWidget(self.body)
+        lay = QVBoxLayout(self.body)
         lay.setContentsMargins(40, 14, 40, 8)
         lay.setSpacing(10)
         head = QHBoxLayout()
@@ -774,6 +832,44 @@ class LibraryPage(QWidget):
         lay.addWidget(split, 1)
         self.details.setHtml(self._empty_html())
         self.set_view("grid")
+
+    def show_anime(self, view: QWidget) -> None:
+        self.close_anime()
+        self.close_card()
+        self.anime_view = view
+        view.row.addWidget(self.side)  # the library's own card, with everything it does, beside this list
+        self.side.layout().setContentsMargins(8, 0, 0, 0)
+        view.chart_clicked.connect(lambda s: self._card_of(s["folder"]))
+        self.pages.addWidget(view)
+        self.pages.setCurrentWidget(view)
+
+    def close_anime(self) -> None:
+        """Back to the list of charts."""
+        view, self.anime_view = self.anime_view, None
+        if view is not None:
+            view.stop()
+            self.side.hide()
+            self.split.addWidget(self.side)
+            self.split.setSizes([900, 380])
+            self.set_view(self.view_mode)  # (the card's top line)
+            self.pages.setCurrentWidget(self.body)
+            self.pages.removeWidget(view)
+            view.hide()
+            view.deleteLater()
+
+    def _card_of(self, folder: str) -> None:
+        """The card of a chart clicked in "Juntar animes" (it may be out of the library's own filters)."""
+        s = next((s for s in self.model.songs if s["folder"] == folder), None)
+        if s is None:
+            self.close_card()
+            return
+        self._selected = s
+        self.repair_btn.setVisible(self._can_repair(s))
+        self.details.hide()
+        self.card_scroll.show()
+        self.side.show()
+        self.anime_view.show_card_side(True, folder)
+        self.show_card(s)
 
     # ------------------------------------------------------------ view and filters
 
@@ -808,7 +904,11 @@ class LibraryPage(QWidget):
         self.artist.set_selected(cur or set())
         self.artist.blockSignals(False)
         self._apply()
-        if keep:
+        if self.anime_view is not None:  # its list and its card follow what changed (a chart deleted, edited…)
+            self.anime_view.load(self.anime_rows())
+            if keep:
+                self._card_of(keep)
+        elif keep:
             self.select_folder(keep)
 
     def select_folder(self, folder: str) -> bool:
@@ -865,8 +965,6 @@ class LibraryPage(QWidget):
             # nothing starts here: the tab of that job opens with only these songs ticked, to set it up there
             a = m.addAction(icon(ic, tc(self.theme, "text"), 16), label, lambda t=todo, k=sig: self.bulk_open.emit(k, t))
             a.setEnabled(bool(todo))
-        m.addAction(icon("file-text", tc(self.theme, "text"), 16), tr("Corrigir títulos para o jogo (romaji)"),
-                    self._title_fix).setEnabled(self.fix_btn.isEnabled())
         m.addSeparator()
         m.addAction(tr('Selecionar todas as {0} filtradas').format(self.proxy.rowCount()), self.table.selectAll)
         # (no mouse tip on the menu: "N charts filtradas" only repeated its last line)
@@ -887,6 +985,7 @@ class LibraryPage(QWidget):
         self._apply()
 
     def show_filter(self, code: str) -> None:
+        self.close_anime()
         i = self.filter.findData(code)
         self.search.clear()
         self.genre.setCurrentIndex(0)
@@ -982,6 +1081,11 @@ class LibraryPage(QWidget):
 
     def close_card(self) -> None:
         self.table.clearSelection()
+        if self.anime_view is not None:
+            self.anime_view.table.clearSelection()
+            self._selected = None
+            self.side.hide()
+            self.anime_view.show_card_side(False)
 
     def set_working(self, folder: str, what: str = "") -> None:
         """A task runs for this song (what: "Baixando vídeo…"): its card button turns into a ring; "" when done."""
@@ -1061,6 +1165,7 @@ class LibraryPage(QWidget):
             m.addSeparator()
         m.addAction(tr('Adicionar letras ({0})').format(len(songs)), self._lyrics)
         m.addAction(tr('Corrigir títulos para o jogo ({0})').format(len(songs)), self._title_fix)
+        m.addAction(tr("Juntar no fim da lista do jogo…"), lambda: self._anime_last(True))
         m.exec(view.viewport().mapToGlobal(pos))
 
     def _song_html(self, s: dict) -> str:
@@ -1098,6 +1203,22 @@ class LibraryPage(QWidget):
                  [s for s in self.model.songs if "TEXTO_NAO_ASCII" in s["_codes"]])
         self.titlefix_requested.emit(songs)
 
+    def _anime_last(self, asked: bool = False) -> None:
+        """The charts picked by hand come ticked: asked for with the right button, or two or more selected (one alone
+        may be just being looked at)."""
+        sel = self.selected_songs()
+        self.open_anime({s["folder"] for s in sel} if asked or len(sel) > 1 else set())
+
+    def open_anime(self, picked: set[str]) -> None:
+        self.animelast_requested.emit(self.anime_rows(picked))
+
+    def anime_rows(self, picked: set[str] = frozenset()) -> list[dict]:
+        """Every chart goes along: the anime are listed, the others are found by the search."""
+        anime = self.model.anime
+        names = self.model.names
+        return [{**s, "_name": names.get(s["folder"]), "_picked": s["folder"] in picked, "_anime": s["folder"] in anime}
+                for s in self.model.songs]
+
     def _lyrics(self) -> None:
         rows = self.table.selectionModel().selectedRows()
         songs = ([self.proxy.data(r, Qt.UserRole + 1) for r in rows] if rows else
@@ -1109,7 +1230,6 @@ class LibraryPage(QWidget):
         self.bar.setVisible(False)  # the Central's bar below says it: never a second, bare bar on the page
         self.cancel_btn.setVisible(bool(what))
         self.lyrics_btn.setEnabled(not what)
-        self.fix_btn.setEnabled(not what)
         if what:
             self.bar.setRange(0, total)
             self.bar.setValue(0)

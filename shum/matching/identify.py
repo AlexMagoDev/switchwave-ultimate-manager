@@ -1,7 +1,7 @@
 """What song is this? Clean a title from Spotify/CSV into searchable variants.
 
 Streaming titles carry extras that chart sites do not use:
-  "Abyss - from Kaiju No. 8"           -> "Abyss"            (note: from Kaiju No. 8)
+  "Title - from Show No. 8"            -> "Title"            (note: from Show No. 8)
   "Rage on - TV size"                  -> "Rage on"          (version: TV Size)
   "オトノケ - Otonoke"                  -> "オトノケ" + "Otonoke" (Latin name given by the label)
   "Mayonaka no Door / Stay With Me"    -> both titles
@@ -58,7 +58,8 @@ class TrackQuery:
     source_id: str = ""  # e.g. "spotify:track:<id>"
     link: str = ""  # original page of the song (shown to the user)
     art_url: str = ""  # album art of the song, when the list gives it (shown beside the player button)
-    any_version: bool = False  # "Full e TV Size": neither cut loses points
+    only: str = ""  # "tv": only the short broadcast cut will do; "full": only the whole song
+    any_version: bool = False  # "Qualquer versão": neither cut loses points
 
     @property
     def artist(self) -> str:
@@ -122,6 +123,8 @@ def parse_track(title: str, artists: list[str] | str = (), album: str = "", dura
     q.add_title(q.title)  # the untouched original, last
     for a in q.artists:
         q.add_artist(a)
+        for voice in re.findall(r"[(（]\s*CV\s*[:：.]?\s*([^)）]+)", a, re.I):  # a character: who sings is the voice
+            q.add_artist(voice)
     return q
 
 

@@ -33,6 +33,13 @@ def detect_versions(*texts: str) -> list[str]:
     return [label for label, pat in VERSION_TAGS if re.search(pat, t)]
 
 
+TV_MS = 115_000  # an opening on TV is 1:30; nothing longer than this is one
+
+
+def is_tv_size(name: str, album: str = "", description: str = "", length_ms: int = 0) -> bool:
+    return "TV Size" in detect_versions(name, album, description) or 0 < (length_ms or 0) <= TV_MS
+
+
 def _strip_versions(t: str) -> str:
     return re.sub(r"[\(\[][^\)\]]*[\)\]]", " ", t)
 

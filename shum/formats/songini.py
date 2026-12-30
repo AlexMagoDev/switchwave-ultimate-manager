@@ -19,6 +19,33 @@ def _unquote(v: str) -> str:
     return v
 
 
+LAST_MARK = "~ "  # before the artist: the game's list by artist sorts it after Z (`sortKey` in its src/song.cpp)
+
+
+ANIME_KEY = "shum_anime_name"  # the anime written after the title, for the person playing: "Song (Anime)"
+
+ANIME_KNOWN = "shum_anime_title"  # the anime of a chart downloaded in Modo Anime; the title is not touched
+
+
+def with_anime(name: str, anime: str) -> str:
+    """The title the game shows. Untouched when it already says the anime."""
+    def bare(t: str) -> str:
+        return "".join(c for c in t.lower() if c.isalnum())
+
+    return name if not anime or not name or bare(anime) in bare(name) else f"{name} ({anime})"
+
+
+def without_anime(name: str, values: dict[str, str]) -> str:
+    """The real title: what searches, comparisons and the program's own lists use."""
+    tail = f" ({values.get(ANIME_KEY, '').strip()})"
+    return name[:-len(tail)].strip() if len(tail) > 3 and name.endswith(tail) else name
+
+
+def without_mark(artist: str) -> str:
+    """The real artist of a chart sent to the end of the game's list."""
+    return artist[len(LAST_MARK):].strip() if artist.startswith(LAST_MARK) else artist
+
+
 @dataclass
 class SongIni:
     lines: list[str] = field(default_factory=list)
@@ -83,6 +110,13 @@ class SongIni:
                     self.lines[i] = f"{s.split('=', 1)[0].strip()} = {value}"
                     return
         self.lines.insert(last_value_line + 1, f"{key_l} = {value}")
+
+    def drop(self, key: str) -> None:
+        """Take one of the program's own keys out."""
+        rng = self._song_range()
+        if rng is not None:
+            self.lines[rng[0]:rng[1]] = [x for x in self.lines[rng[0]:rng[1]]
+                                         if x.split("=", 1)[0].strip().lower() != key.lower()]
 
     def to_bytes(self) -> bytes:
         text = self.newline.join(self.lines) + self.newline

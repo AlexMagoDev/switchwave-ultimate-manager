@@ -263,17 +263,19 @@ def find_videos(titles: list[str], artists: list[str], audio_s: float, want_shor
     return sorted(seen.values(), key=lambda c: (-c.score, -c.views))
 
 
-def find_audio(title: str, artist: str, seconds: float = 0, search=None) -> list[VideoCandidate]:
+def find_audio(title: str, artist: str, seconds: float = 0, search=None, also: str = "") -> list[VideoCandidate]:
     """Good YouTube audio for the AI generator, best first; empty when none is clearly the right recording.
     Prefers the artist's "Topic" channel and "Official Audio" uploads (music videos often have intros that would
-    shift the chart). With a known length (Deezer metadata) the upload must be within 4 s of it."""
+    shift the chart). also: the title a store writes ("Japanese - English"). With a known length (Deezer metadata) the upload must be within 4 s of it."""
+    from ..providers.preview import artist_names
+
     search = search or search_videos
     seen: dict[str, VideoCandidate] = {}
     for q in (f"{artist} {title} official audio".strip(), f"{artist} {title}".strip()):
         for c in search(q):
             if c.id in seen:
                 continue
-            score_video(c, [title], [artist] if artist else [], seconds)
+            score_video(c, [x for x in (title, also) if x], artist_names(artist) if artist else [], seconds)
             ch, t = fold(c.channel), fold(c.title)
             official = False
             if ch.endswith(" - topic") or ch.endswith("- topic"):
@@ -298,11 +300,13 @@ def find_audio(title: str, artist: str, seconds: float = 0, search=None) -> list
     return sorted(seen.values(), key=lambda c: (-c.score, -c.views))
 
 
-def similar_audio(title: str, artist: str, seconds: float = 0, search=None, n: int = 10) -> list[VideoCandidate]:
+def similar_audio(title: str, artist: str, seconds: float = 0, search=None, n: int = 10, also: str = "") -> list[VideoCandidate]:
     """Up to n uploads with a similar title, best first, for the user to listen to and pick when none is clearly
     the official recording (find_audio came back empty). Nothing is chosen automatically from this list."""
     search = search or search_videos
     from concurrent.futures import ThreadPoolExecutor
+
+    from ..providers.preview import artist_names
 
     qs = [f"{artist} {title}".strip(), f"{artist} {title} audio".strip()]
     with ThreadPoolExecutor(max_workers=2) as pool:
@@ -312,7 +316,7 @@ def similar_audio(title: str, artist: str, seconds: float = 0, search=None, n: i
         for c in results:
             if c.id in seen or (c.duration and c.duration > 900):
                 continue
-            score_video(c, [title], [artist] if artist else [], seconds)
+            score_video(c, [x for x in (title, also) if x], artist_names(artist) if artist else [], seconds)
             c.url = f"https://www.youtube.com/watch?v={c.id}"
             seen[c.id] = c
     return sorted(seen.values(), key=lambda c: (-c.score, -c.views))[:n]
@@ -521,13 +525,17 @@ def youtube_preview(title: str, artist: str, length_ms: int = 0, search=None, cl
     global _last_clip
     import tempfile
 
+    from ..providers.preview import _COPY, artist_names
+
     search = search or search_videos
     secs = length_ms / 1000
     best = None
     for c in search(f"{artist} {title}".strip(), 6):
-        score_video(c, [title], [artist] if artist else [], secs)
+        score_video(c, [title], artist_names(artist) if artist else [], secs)
         if secs and c.duration and abs(c.duration - secs) / secs > 0.25:
             continue
+        if _COPY.search(c.title or "") and not _COPY.search(title):
+            continue  # a cover or karaoke is not the song
         if c.score >= 50 and (best is None or c.score > best.score):
             best = c
     if best is None:
